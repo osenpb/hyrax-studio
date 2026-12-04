@@ -109,7 +109,7 @@ MCP client ──stdio──> hyrax-mcp (no secrets) ──loopback + token─�
 - A local audit log with the time, connection, tool, query text and outcome, never the returned rows. If it cannot be written, access fails.
 - The local channel listens on `127.0.0.1` only while some access is active, with a new token each time.
 
-**What it does not guarantee.** Masking goes by name: a secret in a column with an innocent name, or a whole row selected as one value, is not caught. MongoDB has no read-only session. For production, connect with a database user that can only read (the `read` role in MongoDB) and cannot see sensitive columns. Whatever the assistant reads is sent to your AI provider.
+**What it does not guarantee.** Masking goes by name: a secret in a column with an innocent name, or a whole row selected as one value, is not caught. A superuser saved in a PostgreSQL 14+ connection is lowered to `pg_read_all_data` for the AI, and giving access to the data of a production connection whose account can still write asks for a second confirmation. MongoDB has no read-only session. For production, connect with a database user that can only read (the `read` role in MongoDB) and cannot see sensitive columns. Whatever the assistant reads is sent to your AI provider.
 
 **Set it up.** Keep `hyrax-mcp` in the same folder as Hyrax (a build from source leaves both in `src-tauri/target/release`) and register it:
 

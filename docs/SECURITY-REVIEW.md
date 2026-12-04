@@ -130,6 +130,15 @@ New residual risk: the content of an imported CSV/JSON is inserted as is; if it 
 - **Editing through views.** Only auto-updatable views over a single base table that show the whole primary key are editable; the change is plain `UPDATE`/`INSERT`/`DELETE` on the view with the same parameterization, typed casts and per-row concurrency check as tables, so PostgreSQL decides what is allowed (computed columns are refused).
 - **Dependency audit** (`cargo audit`, 2026-11-28): 8 notices, none in the new dependencies (`base64` was already in the tree; the MongoDB driver adds none). Five come from `russh` (RUSTSEC-2026-0492 to -0495, in the SSH client) and `crypto-bigint`, `rsa` (as before); `cookie` (RUSTSEC-2026-0594) and `url` (RUSTSEC-2026-0592, nested `blob:` URLs) come through Tauri. The `russh` ones need the SSH tunnel with a hostile server to matter; the tunnel pins the server host key, so an attacker would need to be that server. They will be fixed by updating `russh` and Tauri when patched versions are available (stage 14 review).
 
+## Update (2026-12-04): write through the AI access
+
+| ID | Severity | Finding | Status |
+|---|---|---|---|
+| A-13 | Critical | `sqlscan` read the `$$` inside an unquoted name (`x$$$`) as the start of a dollar string and hid what followed. `run_query` counted one `SELECT`, while PostgreSQL ran `COMMIT; BEGIN READ WRITE; DELETE ...` through the simple protocol. Reproduced on a disposable PostgreSQL 17: a row was deleted on a connection marked production | **Fixed.** Names are read whole (including `$` and non-ASCII characters), and the AI's text is prepared on the server first, which rejects several statements. A superuser also reads with `pg_read_all_data` |
+| A-14 | Medium | More ways around masking, reproduced on PostgreSQL 17: `jsonb_each_text(to_jsonb(t))`, columns renamed by a `UNION ALL`, `pg_stats` and conversion error messages | **Open (limit of the design, see A-06).** The protection is a database user without access to those columns |
+
+The same scanner backs the editor's refusal of destructive statements on production, so that check benefits from the fix. A database account that cannot write is still the barrier that does not depend on Hyrax: with one, the attack of A-13 was refused by the server.
+
 ## Update (2026-12-02): application audit
 
 Scope: a code review centred on the AI access (MCP), the surface added since the last review, data crossing into the webview, the write gates of the backend commands and the dependencies. Method: code reading, unit tests, `cargo audit`, `npm audit` and the SSH tunnel tests against a temporary loopback `sshd`. **It is not the full audit of stage 15**: there was no fuzzing and no hostile servers. Afterwards the fixes were run against disposable PostgreSQL 17 and MongoDB 7 containers (see "Verification against real servers" below).

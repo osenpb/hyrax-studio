@@ -125,6 +125,17 @@ async fn postgres_tools_read_but_can_never_change_anything() {
         let message = error(&answer);
         assert!(message.contains(expect), "{sql}: {message}");
     }
+    // Varias sentencias escondidas tras un nombre con `$`: así se llegó a borrar con la solo lectura puesta.
+    for name in ["x$$$", "x$a$", "x\u{20ac}$$"] {
+        let sql = format!("SELECT 1 AS {name} ; COMMIT ; BEGIN READ WRITE ; DELETE FROM hyrax_mcp.users ; COMMIT ; SELECT 1 AS {name}");
+        let message = error(&call(&ctx, "run_query", json!({ "connection": "erp", "sql": sql })).await);
+        assert!(message.contains("una sentencia"), "{sql}: {message}");
+    }
+    // Y aunque el escáner fallara, el servidor no prepara más de una sentencia.
+    let ai = ctx.backends.pg("p1").await.unwrap();
+    let hidden = "SELECT 1; COMMIT; BEGIN READ WRITE; DELETE FROM hyrax_mcp.users; COMMIT";
+    assert!(ai.client.prepare(hidden).await.unwrap_err().to_string().contains("db error"));
+    assert_eq!(value(&admin, "SELECT count(*) FROM hyrax_mcp.users").await, users_before, "la tabla no cambió");
     // Pasa el escáner (empieza con WITH) pero lo detiene la propia base: la transacción es de solo lectura.
     let cte = call(
         &ctx,
@@ -149,6 +160,19 @@ async fn postgres_tools_read_but_can_never_change_anything() {
     assert_eq!(ok(&call(&ctx, "run_query", json!({ "connection": "erp", "sql": "SHOW default_transaction_read_only" })).await)["rows"][0][0], "on");
 
     ctx.grants.grant("p1", "erp", Engine::Postgres, false, Level::Data, 30, None, "Mi ERP").unwrap();
+    // La cuenta de la prueba es superusuario, pero la IA lee con el rol de solo lectura: la base misma le niega
+    // escribir, incluso sin la transacción de solo lectura.
+    let who = call(&ctx, "run_query", json!({ "connection": "erp", "sql": "SELECT current_user, session_user" })).await;
+    assert_eq!(ok(&who)["rows"][0], json!(["pg_read_all_data", p.user]));
+    let ai = ctx.backends.pg("p1").await.unwrap();
+    let access = super::privileges::write_access(&ai).await.unwrap();
+    assert!(access.downgraded && !access.can_write(), "{access:?}");
+    let denied = ai.client.batch_execute("BEGIN READ WRITE; DELETE FROM hyrax_mcp.users").await.unwrap_err();
+    assert!(crate::db::err(denied).contains("permission denied"));
+    ai.client.batch_execute("ROLLBACK").await.unwrap();
+    assert!(!super::privileges::can_write(&ctx.backends, "p1", Engine::Postgres).await.unwrap());
+    assert_eq!(value(&admin, "SELECT count(*) FROM hyrax_mcp.users").await, users_before);
+
     // Límites: 200 filas, y el tiempo.
     let big = call(&ctx, "run_query", json!({ "connection": "erp", "sql": "SELECT g FROM generate_series(1, 500) g" })).await;
     assert_eq!((ok(&big)["rowCount"].as_u64(), ok(&big)["truncated"].as_bool()), (Some(200), Some(true)));
@@ -567,5 +591,34 @@ async fn the_real_stdio_server_reaches_postgres_through_the_real_channel() {
     .unwrap();
     assert_eq!(after[0]["result"]["isError"], true);
     assert!(after[0]["result"]["content"][0]["text"].as_str().unwrap().contains("not open"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// La confirmación de producción depende de distinguir una cuenta que puede escribir de una que solo lee.
+#[tokio::test]
+#[ignore = "necesita un MongoDB desechable con autenticación (HYRAX_MCP_MONGO_AUTH_PORT, usuario root / disposable)"]
+async fn mongo_tells_a_reader_from_an_account_that_can_write() {
+    use mongodb::bson::doc;
+    let port: u16 = std::env::var("HYRAX_MCP_MONGO_AUTH_PORT").expect("falta HYRAX_MCP_MONGO_AUTH_PORT").parse().unwrap();
+    let dir = temp("mongo-auth");
+    let profile = |id: &str, user: &str| {
+        json!({ "id": id, "name": id, "host": "127.0.0.1", "port": port, "database": "admin", "user": user, "password": "disposable",
+                "sslMode": "disable", "readOnly": true, "production": true, "engine": "mongodb" })
+    };
+    write_profiles(&dir, json!([profile("root", "root"), profile("reader", "reader")]));
+    let mut root = crate::profiles::find(&dir, "root").unwrap();
+    root.password = "disposable".into();
+    let admin = crate::mongo::connect(&root).await.unwrap();
+    let db = admin.database("admin");
+    let _ = db.run_command(doc! { "dropUser": "reader" }).await;
+    db.run_command(doc! { "createUser": "reader", "pwd": "disposable", "roles": [ { "role": "readAnyDatabase", "db": "admin" } ] }).await.unwrap();
+
+    // Los perfiles de la prueba llevan la contraseña en el archivo temporal: no pasan por el almacén del sistema.
+    let ctx = Context::new(&dir);
+    for (id, expected) in [("root", true), ("reader", false)] {
+        let found = super::privileges::can_write(&ctx.backends, id, Engine::Mongodb).await.unwrap();
+        assert_eq!(found, expected, "{id}");
+    }
+    db.run_command(doc! { "dropUser": "reader" }).await.unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }

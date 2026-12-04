@@ -25,6 +25,7 @@ let aiGrants: { id: string; alias: string; level: string; production: boolean; e
 let productionMongo = false;
 let extraTable = false;
 let billingSchema = false;
+let needsConsent = false;
 let writableTables = 0;
 let writeAccess = { superuser: false, writableTables: 0, creatableSchemas: 0 };
 let writeAccessError: string | null = null;
@@ -189,6 +190,8 @@ vi.mock("@tauri-apps/api/core", () => ({
         return aiGrants.length
           ? [{ tsMs: 1700000000000, connection: aiGrants[0].alias, tool: "run_query", query: "SELECT 1", outcome: "ok", rows: 1 }]
           : [];
+      case "mcp_needs_consent":
+        return needsConsent;
       case "mcp_grant": {
         const a = args as { id: string; level: string; minutes: number; alias: string | null };
         const grant = { id: a.id, alias: a.alias ?? "dev_erp", level: a.level, production: productionProfile, engine: "postgres", secondsLeft: a.minutes * 60 };
@@ -559,6 +562,7 @@ beforeEach(() => {
   extraTable = false;
   billingSchema = false;
   writableTables = 0;
+  needsConsent = false;
   mongoConnectError = "";
   mongoFindError = "";
   mongoSystemDbs = false;
@@ -2346,6 +2350,25 @@ describe("menú contextual y eliminar", () => {
     expect(give.disabled).toBe(false);
     await user.click(give);
     await waitFor(() => expect(calls.filter((c) => c.cmd === "mcp_grant").pop()?.args).toMatchObject({ id: "p1", level: "data", confirm: "dev_erp" }));
+  });
+
+  it("en producción, si la cuenta puede escribir pide una confirmación antes de dar acceso a la IA", async () => {
+    productionProfile = true;
+    needsConsent = true;
+    const user = userEvent.setup();
+    render(<App />);
+    await inSidebar().findByText("dev_erp");
+    await user.click(inSidebar().getAllByTitle("Acceso para IA")[1]);
+    const dlg = await screen.findByRole("dialog", { name: "Acceso para IA" });
+    await user.type(within(dlg).getByLabelText("Escribe el nombre de la conexión para confirmar"), "dev_erp");
+    const give = within(dlg).getByRole("button", { name: "Dar acceso" }) as HTMLButtonElement;
+    await user.click(give);
+    expect(await within(dlg).findByText(/puede escribir en producción/)).toBeTruthy();
+    expect(calls.some((c) => c.cmd === "mcp_grant")).toBe(false);
+    expect(give.disabled).toBe(true);
+    await user.click(within(dlg).getByRole("checkbox", { name: /Entiendo el riesgo/ }));
+    await user.click(give);
+    await waitFor(() => expect(calls.filter((c) => c.cmd === "mcp_grant").pop()?.args).toMatchObject({ confirm: "dev_erp", acceptWrites: true }));
   });
 
   it("el panel de acceso para IA muestra el comando de registro y el estado de cada conexión, y abre su configuración", async () => {

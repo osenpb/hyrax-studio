@@ -47,7 +47,10 @@ impl Backends {
         }
         let mut profile = self.profile(id, Engine::Postgres)?;
         profile.read_only = true;
-        let session = Arc::new(crate::db::connect(&profile).await.map_err(|_| OPEN_FAILED.to_string())?);
+        let session = crate::db::connect(&profile).await.map_err(|_| OPEN_FAILED.to_string())?;
+        // Un superusuario lee con un rol que no escribe. Si no se puede bajar, la conexión no se usa.
+        super::privileges::drop_superuser(&session).await.map_err(|_| OPEN_FAILED.to_string())?;
+        let session = Arc::new(session);
         let mut map = self.pg.lock().unwrap();
         Ok(map.entry(id.to_string()).or_insert(session).clone())
     }

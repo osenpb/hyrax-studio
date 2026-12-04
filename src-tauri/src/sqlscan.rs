@@ -8,6 +8,15 @@ pub fn code_with_names(sql: &str) -> String {
     blank(sql, true)
 }
 
+/// Los caracteres con los que PostgreSQL forma un nombre sin comillas: cualquiera fuera de ASCII también cuenta.
+fn starts_name(c: char) -> bool {
+    c.is_ascii_alphabetic() || c == '_' || !c.is_ascii()
+}
+
+fn continues_name(c: char) -> bool {
+    starts_name(c) || c.is_ascii_digit() || c == '$'
+}
+
 fn blank(sql: &str, keep_names: bool) -> String {
     let chars: Vec<char> = sql.chars().collect();
     let mut out = String::with_capacity(sql.len());
@@ -52,7 +61,7 @@ fn blank(sql: &str, keep_names: bool) -> String {
             let escapes = c == '\''
                 && i > 0
                 && matches!(chars[i - 1], 'e' | 'E')
-                && (i < 2 || !(chars[i - 2].is_alphanumeric() || chars[i - 2] == '_'));
+                && (i < 2 || !continues_name(chars[i - 2]));
             out.push(c);
             i += 1;
             while i < n {
@@ -79,6 +88,15 @@ fn blank(sql: &str, keep_names: bool) -> String {
             continue;
         }
 
+        // Un nombre se toma entero: los `$` que lleve dentro (`x$$$`) no abren una cadena.
+        if starts_name(c) {
+            while i < n && continues_name(chars[i]) {
+                out.push(chars[i]);
+                i += 1;
+            }
+            continue;
+        }
+
         if c == '$' {
             let mut j = i + 1;
             while j < n && (chars[j].is_alphanumeric() || chars[j] == '_') {
@@ -86,7 +104,7 @@ fn blank(sql: &str, keep_names: bool) -> String {
             }
             // Una etiqueta no puede empezar por un dígito: `$1$` no abre una cadena.
             let digit_tag = chars.get(i + 1).is_some_and(|c| c.is_ascii_digit());
-            if !digit_tag && j < n && chars[j] == '$' && !(i > 0 && (chars[i - 1].is_alphanumeric() || chars[i - 1] == '_')) {
+            if !digit_tag && j < n && chars[j] == '$' {
                 let tag: String = chars[i..=j].iter().collect();
                 let tag_chars: Vec<char> = tag.chars().collect();
                 let mut k = j + 1;
@@ -256,6 +274,23 @@ SELECT 1",
             assert!(destructive(sql).is_none(), "{sql}");
         }
         assert_eq!(destructive("select 1; delete from t").as_deref(), Some("DELETE"));
+    }
+
+    #[test]
+    fn a_dollar_inside_an_identifier_does_not_open_a_string() {
+        // Para PostgreSQL `x$$$`, `x$a$` y `ñ€$$` son nombres: lo que sigue es código y se tiene que ver.
+        for name in ["x$$$", "x$a$", "_$$$", "ñ$$$", "x€$$", "e$$$"] {
+            let sql = format!("SELECT 1 AS {name} ; COMMIT ; DELETE FROM t ; SELECT 1 AS {name}");
+            assert_eq!(statement_count(&sql), 4, "{sql}");
+            assert!(destructive(&sql).is_some(), "{sql}");
+            assert_eq!(transaction_control(&sql).as_deref(), Some("COMMIT"), "{sql}");
+        }
+        // Las cadenas con `$$` de verdad se siguen ocultando, también pegadas entre sí o tras un parámetro.
+        for sql in ["SELECT $$;$$", "SELECT $a$;$a$", "SELECT $$;$$$$;$$", "SELECT $1$$;$$", "SELECT 1$$;$$", "SELECT($$;$$)"] {
+            assert_eq!(statement_count(sql), 1, "{sql}");
+        }
+        // `x$e'…'` no es una cadena con escapes: la barra no protege la comilla que la cierra.
+        assert_eq!(statement_count(r"SELECT x$e'\'; DELETE FROM t"), 2);
     }
 
     #[test]

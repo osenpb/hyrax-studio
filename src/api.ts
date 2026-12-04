@@ -900,8 +900,9 @@ export const api = {
   ) => invoke<string>("mongo_update_many", { id, database, collection, filter, update, expected, confirm, confirmAll }),
   mongoDropCollection: (id: string, database: string, collection: string, confirm: string, confirmDatabase: string) =>
     invoke<string>("mongo_drop_collection", { id, database, collection, confirm, confirmDatabase }),
-  mcpGrant: (id: string, level: AiLevel, minutes: number, alias: string | null, confirm: string | null) =>
-    invoke<AiGrant>("mcp_grant", { id, level, minutes, alias, confirm }),
+  mcpGrant: (id: string, level: AiLevel, minutes: number, alias: string | null, confirm: string | null, acceptWrites = false) =>
+    invoke<AiGrant>("mcp_grant", { id, level, minutes, alias, confirm, ...(acceptWrites && { acceptWrites }) }),
+  mcpNeedsConsent: (id: string, level: AiLevel) => invoke<boolean>("mcp_needs_consent", { id, level }),
   mcpInfo: () => invoke<{ path: string; exists: boolean }>("mcp_info"),
   mcpRevoke: (id: string) => invoke<boolean>("mcp_revoke", { id }),
   mcpStatus: () => invoke<AiGrant[]>("mcp_status"),
@@ -1051,6 +1052,8 @@ export interface AiWriteAccess {
   superuser: boolean;
   writableTables: number;
   creatableSchemas: number;
+  /** La cuenta es superusuario, pero la sesión de la IA corre con un rol de solo lectura. */
+  downgraded?: boolean;
 }
 
 export const sessionKey = (profileId: string, database: string) => `${profileId}::${database}`;

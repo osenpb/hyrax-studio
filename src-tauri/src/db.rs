@@ -645,11 +645,19 @@ pub async fn run_ai_query(session: &Session, sql: &str, limit: usize, timeout_ms
     // consulta podría ejecutarse fuera de la suya.
     let _gate = session.gate.write().await;
     session.client.batch_execute("BEGIN READ ONLY").await.map_err(err)?;
-    let outcome = run_simple(session, sql, limit, timeout_ms).await;
+    let outcome = run_single(session, sql, limit, timeout_ms).await;
     if session.client.batch_execute("ROLLBACK").await.is_err() {
         let _ = session.client.batch_execute("ROLLBACK").await;
     }
     outcome
+}
+
+/// Antes de ejecutar, el servidor **prepara** el texto: con el protocolo extendido PostgreSQL rechaza más de una
+/// sentencia, la lea como la lea el escáner de Hyrax. Sin esto, un `COMMIT` escondido saldría de la solo lectura.
+async fn run_single(session: &Session, sql: &str, limit: usize, timeout_ms: u64) -> Result<Vec<ResultSet>, String> {
+    set_timeout(&session.client, timeout_ms).await?;
+    session.client.prepare(sql).await.map_err(err)?;
+    run_simple(session, sql, limit, timeout_ms).await
 }
 
 async fn estimated_rows(client: &Client, schema: &str, table: &str) -> Result<Option<i64>, String> {

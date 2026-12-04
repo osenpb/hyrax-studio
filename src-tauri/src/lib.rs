@@ -161,6 +161,7 @@ pub fn run() {
             commands::mongo_explain_find,
             commands::mongo_collection_stats,
             mcp::commands::mcp_grant,
+            mcp::commands::mcp_needs_consent,
             mcp::commands::mcp_info,
             mcp::commands::mcp_revoke,
             mcp::commands::mcp_status,

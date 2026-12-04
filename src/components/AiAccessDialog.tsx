@@ -30,6 +30,9 @@ export default function AiAccessDialog({ profile, session, onClose }: Props) {
   const [alias, setAlias] = useState(profile.name);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
+  // En producción, si la cuenta puede escribir hay que marcar una confirmación antes de dar acceso a los datos.
+  const [risky, setRisky] = useState(false);
+  const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -82,9 +85,19 @@ export default function AiAccessDialog({ profile, session, onClose }: Props) {
     }
   };
 
-  const give = () => run(async () => void (await api.mcpGrant(profile.id, level, minutes, alias.trim() || null, profile.production ? typed : null)));
+  const asks = profile.production && level === "data";
+  const give = () =>
+    run(async () => {
+      if (asks && !accepted && (await api.mcpNeedsConsent(profile.id, level))) {
+        setRisky(true);
+        return;
+      }
+      await api.mcpGrant(profile.id, level, minutes, alias.trim() || null, profile.production ? typed : null, asks && accepted);
+      setRisky(false);
+      setAccepted(false);
+    });
   const revoke = () => run(async () => void (await api.mcpRevoke(profile.id)));
-  const canGive = !busy && alias.trim() !== "" && (!profile.production || typed === profile.name);
+  const canGive = !busy && alias.trim() !== "" && (!profile.production || typed === profile.name) && !(asks && risky && !accepted);
 
   return (
     <div className="modal-backdrop" onMouseDown={() => !busy && onClose()}>
@@ -150,6 +163,18 @@ export default function AiAccessDialog({ profile, session, onClose }: Props) {
                 />
               </label>
             )}
+            {asks && risky && (
+              <>
+                <div className="alert alert-error" role="alert">
+                  <Icon name="alert" size={15} />
+                  <span>{t("Esta cuenta puede escribir en producción. Ninguna herramienta de la IA escribe, pero la base no frenaría un fallo de Hyrax.")}</span>
+                </div>
+                <label className="check">
+                  <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />
+                  <span>{t("Entiendo el riesgo y quiero dar acceso con esta cuenta")}</span>
+                </label>
+              </>
+            )}
           </>
         )}
 
@@ -175,6 +200,9 @@ export default function AiAccessDialog({ profile, session, onClose }: Props) {
                   })}
             </span>
           </div>
+        )}
+        {grant && writes && writes !== "unknown" && writes.downgraded && (
+          <div className="muted">{t("La cuenta es superusuario: la IA consulta con el rol pg_read_all_data, que no puede escribir.")}</div>
         )}
         {grant && writes === "unknown" && <div className="muted">{t("No se pudieron comprobar los permisos del usuario de la base.")}</div>}
 
