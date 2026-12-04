@@ -4,6 +4,7 @@ pub mod audit;
 pub mod backends;
 pub mod channel;
 pub mod commands;
+pub mod consent;
 pub mod grants;
 pub mod mask;
 pub mod privileges;

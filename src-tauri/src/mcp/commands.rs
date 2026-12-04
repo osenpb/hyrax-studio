@@ -1,11 +1,13 @@
 //! Comandos de la interfaz para el acceso de IA: dar, revocar y ver accesos, y ver la auditoría.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use tauri::{AppHandle, Manager, State};
 
 use super::audit::Entry;
 use super::channel::Gateway;
+use super::consent;
 use super::grants::{GrantInfo, Level};
 use super::privileges::{self, WriteAccess};
 use crate::models::{ConnectionProfile, Engine};
@@ -31,7 +33,7 @@ pub async fn mcp_grant(
     // Se comprueba antes de dar el acceso, para que no exista ni un instante sin la confirmación. Con el nombre mal
     // escrito no se abre nada: el permiso lo rechaza más abajo.
     let named = confirm.as_deref() == Some(profile.name.as_str());
-    if accept_writes != Some(true) && named && needs_write_consent(&gateway, &profile, level).await? {
+    if accept_writes != Some(true) && named && needs_write_consent(&gateway, &dir, &profile, level).await? {
         return Err("Esta cuenta puede escribir en producción: para dar acceso a los datos a la IA hay que confirmarlo.".to_string());
     }
     // En producción se escribe el nombre de la conexión, igual para todos los motores.
@@ -44,12 +46,17 @@ pub async fn mcp_grant(
         gateway.revoke(&id);
         return Err(e);
     }
+    // Se recuerda solo con el acceso ya dado. Si no se puede guardar, la próxima vez se vuelve a preguntar.
+    if accept_writes == Some(true) && profile.production && level == Level::Data {
+        let _ = consent::remember(&dir, &profile);
+    }
     Ok(info)
 }
 
-/// Solo en producción y al dar acceso a los datos: ¿la cuenta, tal como la usaría la IA, podría escribir?
-async fn needs_write_consent(gateway: &Gateway, profile: &ConnectionProfile, level: Level) -> Result<bool, String> {
-    if !(profile.production && level == Level::Data) {
+/// Solo en producción y al dar acceso a los datos: ¿la cuenta, tal como la usaría la IA, podría escribir y todavía
+/// no se aceptó para ella?
+async fn needs_write_consent(gateway: &Gateway, dir: &Path, profile: &ConnectionProfile, level: Level) -> Result<bool, String> {
+    if !(profile.production && level == Level::Data) || consent::accepted(dir, profile) {
         return Ok(false);
     }
     let found = privileges::can_write(&gateway.ctx.backends, &profile.id, profile.engine).await;
@@ -63,7 +70,7 @@ async fn needs_write_consent(gateway: &Gateway, profile: &ConnectionProfile, lev
 pub async fn mcp_needs_consent(app: AppHandle, gateway: State<'_, Arc<Gateway>>, id: String, level: Level) -> Result<bool, String> {
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
     let profile = profiles::find(&dir, &id)?;
-    needs_write_consent(&gateway, &profile, level).await
+    needs_write_consent(&gateway, &dir, &profile, level).await
 }
 
 /// Dónde está el servidor MCP (`hyrax-mcp`, junto a la app) para mostrar el comando que lo registra en el cliente de IA.

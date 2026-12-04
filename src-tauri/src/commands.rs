@@ -295,6 +295,7 @@ fn reset_in(dir: &std::path::Path) -> Result<usize, String> {
         ));
     }
     profiles::clear(dir)?;
+    crate::mcp::consent::clear(dir)?;
     // La copia antigua de PgDesk también se va: si no, volvería a copiarse o seguiría en disco.
     if let Some(legacy) = legacy_profiles_file(dir) {
         match std::fs::remove_file(&legacy) {

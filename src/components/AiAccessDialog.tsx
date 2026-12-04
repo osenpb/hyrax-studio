@@ -30,7 +30,8 @@ export default function AiAccessDialog({ profile, session, onClose }: Props) {
   const [alias, setAlias] = useState(profile.name);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
-  // En producción, si la cuenta puede escribir hay que marcar una confirmación antes de dar acceso a los datos.
+  // En producción, si la cuenta puede escribir hay que confirmarlo antes de dar acceso a los datos. El backend
+  // recuerda la confirmación y solo la vuelve a pedir si cambia la cuenta o adónde se conecta.
   const [risky, setRisky] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -171,7 +172,7 @@ export default function AiAccessDialog({ profile, session, onClose }: Props) {
                 </div>
                 <label className="check">
                   <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />
-                  <span>{t("Entiendo el riesgo y quiero dar acceso con esta cuenta")}</span>
+                  <span>{t("Entiendo el riesgo y quiero dar acceso con esta cuenta (no se vuelve a preguntar)")}</span>
                 </label>
               </>
             )}

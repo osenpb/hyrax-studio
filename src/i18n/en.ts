@@ -31,7 +31,7 @@ export const en: Record<string, string> = {
   "El usuario de esta conexión puede escribir (tablas con escritura: {tables}; schemas donde puede crear: {schemas}). La IA solo puede leer, pero conviene una cuenta de solo lectura.": "The user of this connection can write (writable tables: {tables}; schemas it can create in: {schemas}). The AI can only read, but a read-only account is better.",
   "No se pudieron comprobar los permisos del usuario de la base.": "The permissions of the database user could not be checked.",
   "Esta cuenta puede escribir en producción. Ninguna herramienta de la IA escribe, pero la base no frenaría un fallo de Hyrax.": "This account can write in production. No AI tool writes, but the database would not stop a bug in Hyrax.",
-  "Entiendo el riesgo y quiero dar acceso con esta cuenta": "I understand the risk and want to give access with this account",
+  "Entiendo el riesgo y quiero dar acceso con esta cuenta (no se vuelve a preguntar)": "I understand the risk and want to give access with this account (not asked again)",
   "La cuenta es superusuario: la IA consulta con el rol pg_read_all_data, que no puede escribir.": "The account is a superuser: the AI queries with the pg_read_all_data role, which cannot write.",
   "Usuario de solo lectura limitado a: {schemas}": "Read-only user limited to: {schemas}",
   "Revísalo, cambia la contraseña y ejecútalo con un administrador, conectado a la base {database}.": "Review it, change the password and run it as an administrator, connected to the database {database}.",
