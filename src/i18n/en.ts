@@ -1532,6 +1532,7 @@ Tab or Ctrl+Space suggests · up and down arrows walk the history · "clear" emp
   "Diseña tablas en SQL y míralas como diagrama, sin base de datos.": "Design tables in SQL and see them as a diagram, without a database.",
   "Pega o escribe sentencias CREATE TABLE para ver el diagrama.": "Paste or write CREATE TABLE statements to see the diagram.",
   "Ver en el SQL": "Show in the SQL",
+  "Mostrar menos": "Show less",
   "Arrastra el fondo para mover, la rueda hace zoom, arrastra una tabla para recolocarla, doble clic va a su SQL. * = no admite NULL.": "Drag the background to pan, the wheel zooms, drag a table to move it, double-click goes to its SQL. * = not nullable.",
   "modelo.sql": "model.sql",
   "Arrastra para cambiar el ancho del editor": "Drag to resize the editor",

@@ -31,9 +31,11 @@ export function nodeWidth(mode: ColumnMode): number {
 }
 
 /** Columnas que se dibujan: solo las claves (o las primeras 3 si no hay), todas hasta el máximo, o ninguna. */
-export function visibleColumns(table: ErTable, mode: ColumnMode): Visible {
+export function visibleColumns(table: ErTable, mode: ColumnMode, expanded = false): Visible {
   let columns: ErColumn[];
-  if (mode === "names") {
+  if (expanded && mode !== "names") {
+    columns = table.columns;
+  } else if (mode === "names") {
     columns = [];
   } else if (mode === "all") {
     columns = table.columns.slice(0, MAX_SHOWN);
@@ -44,10 +46,12 @@ export function visibleColumns(table: ErTable, mode: ColumnMode): Visible {
   return { columns, hidden: table.columns.length - columns.length };
 }
 
-export function nodeHeight(table: ErTable, mode: ColumnMode): number {
+export function nodeHeight(table: ErTable, mode: ColumnMode, expanded = false): number {
   if (mode === "names") return HEADER_HEIGHT + 4;
-  const v = visibleColumns(table, mode);
-  return HEADER_HEIGHT + v.columns.length * ROW_HEIGHT + (v.hidden > 0 ? FOOT_HEIGHT : 0) + 6;
+  const v = visibleColumns(table, mode, expanded);
+  // El pie sirve para abrir la tabla o, ya abierta, para volver a recogerla.
+  const foot = v.hidden > 0 || (expanded && visibleColumns(table, mode).hidden > 0);
+  return HEADER_HEIGHT + v.columns.length * ROW_HEIGHT + (foot ? FOOT_HEIGHT : 0) + 6;
 }
 
 export interface Placed {
@@ -524,8 +528,8 @@ export interface Anchor {
 }
 
 /** Fila (índice entre las columnas dibujadas) donde se ancla una relación; si la columna no se ve, la cabecera. */
-export function anchorRow(table: ErTable, mode: ColumnMode, columns: string[]): number {
-  const visible = visibleColumns(table, mode).columns;
+export function anchorRow(table: ErTable, mode: ColumnMode, columns: string[], expanded = false): number {
+  const visible = visibleColumns(table, mode, expanded).columns;
   for (const c of columns) {
     const i = visible.findIndex((v) => v.name === c);
     if (i >= 0) return i;

@@ -1502,6 +1502,15 @@ select.small {
   fill: var(--text-soft);
   font: italic 10px var(--font);
 }
+.er-toggle {
+  cursor: pointer;
+}
+.er-toggle rect {
+  fill: transparent;
+}
+.er-toggle:hover rect {
+  fill: var(--accent-soft);
+}
 .er-edge {
   transition: opacity 0.15s;
 }

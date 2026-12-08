@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import ModelTab from "./ModelTab";
 import { setLang } from "../i18n";
 
@@ -32,5 +32,19 @@ describe("ModelTab", () => {
     expect(container.querySelectorAll(".er-edge")).toHaveLength(1);
     expect(screen.getByText("libros apunta a temas, que no está en el modelo.", { exact: false })).toBeTruthy();
     expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("enseña todas las columnas y, con solo las claves, abre y recoge cada tabla", () => {
+    const sql = "CREATE TABLE clientes (id serial PRIMARY KEY, nombre text, correo text);";
+    const { container } = render(<ModelTab id="md:2" initialSql={sql} onTitle={() => {}} onTextChange={() => {}} />);
+    const names = () => [...container.querySelectorAll(".er-name")].map((n) => n.textContent);
+    expect(names()).toEqual(["id", "nombre", "correo"]);
+
+    fireEvent.change(screen.getByLabelText("Columnas"), { target: { value: "keys" } });
+    expect(names()).toEqual(["id"]);
+    fireEvent.click(screen.getByText("+2 columnas más"));
+    expect(names()).toEqual(["id", "nombre", "correo"]);
+    fireEvent.click(screen.getByText("Mostrar menos"));
+    expect(names()).toEqual(["id"]);
   });
 });

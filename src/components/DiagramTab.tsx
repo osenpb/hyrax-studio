@@ -91,7 +91,11 @@ export default function DiagramTab({ connId, schema: schema0, table: table0, pro
   const graph = model ?? loaded;
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [columnMode, setColumnMode] = useState<ColumnMode>("keys");
+  const [columnMode, setColumnMode] = useState<ColumnMode>(model ? "all" : "keys");
+  /** Tablas abiertas a mano para ver todas sus columnas. */
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  /** Dónde estaba en pantalla la tabla que se abre o se recoge, para que no salte al recolocarse el resto. */
+  const keepInPlace = useRef<{ key: string; x: number; y: number } | null>(null);
   const [direction, setDirection] = useState<"auto" | "h" | "v">("auto");
   const [grouping, setGrouping] = useState<Grouping>("none");
   const [depth, setDepth] = useState(1);
@@ -162,9 +166,12 @@ export default function DiagramTab({ connId, schema: schema0, table: table0, pro
   const domains = useMemo(() => groupTables(grouping, tables, graph?.relations ?? []), [grouping, tables, graph]);
 
   const build = useCallback(
-    (v: boolean) =>
+    (v: boolean, open?: ReadonlySet<string>) =>
       layoutDiagram(
-        tables.map((tb) => ({ key: tableKey(tb.schema, tb.name), w: nodeWidth(columnMode), h: nodeHeight(tb, columnMode) })),
+        tables.map((tb) => {
+          const key = tableKey(tb.schema, tb.name);
+          return { key, w: nodeWidth(columnMode), h: nodeHeight(tb, columnMode, open?.has(key)) };
+        }),
         (graph?.relations ?? []).map(relationKeys),
         { vertical: v, groups: domains?.of },
       ),
@@ -176,7 +183,11 @@ export default function DiagramTab({ connId, schema: schema0, table: table0, pro
   const zoomFor = (l: { width: number; height: number }) =>
     Math.min(1, (size.w - FIT_PADDING * 2) / Math.max(1, l.width), (size.h - FIT_PADDING * 2) / Math.max(1, l.height));
   const vertical = direction === "v" || (direction === "auto" && !!layoutH && !!layoutV && zoomFor(layoutV) > zoomFor(layoutH) * 1.15);
-  const layout = (vertical ? layoutV : layoutH)!;
+  // El sentido se decide con las tablas recogidas: abrir una no debe girar el diagrama entero.
+  const layout = useMemo(
+    () => (expanded.size > 0 ? build(vertical, expanded) : (vertical ? layoutV : layoutH)!),
+    [build, expanded, vertical, layoutH, layoutV],
+  );
   const groupIndex = useMemo(() => new Map(layout.boxes.map((g, i) => [g.id, i])), [layout]);
   const groupName = (id: string) =>
     id === CORE_GROUP ? t("Núcleo") : id === OTHER_GROUP ? t("Otras tablas") : (domains?.labels.get(id) ?? id);
@@ -190,6 +201,23 @@ export default function DiagramTab({ connId, schema: schema0, table: table0, pro
     },
     [layout, moved],
   );
+
+  useLayoutEffect(() => {
+    const kept = keepInPlace.current;
+    keepInPlace.current = null;
+    const p = kept && place(kept.key);
+    if (kept && p) setView((v) => ({ ...v, x: kept.x - p.x * v.k, y: kept.y - p.y * v.k }));
+  }, [place]);
+
+  const toggleExpanded = (key: string) => {
+    const p = place(key);
+    if (p) keepInPlace.current = { key, x: view.x + p.x * view.k, y: view.y + p.y * view.k };
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  };
 
   const fit = useCallback(() => {
     const boxes = [...layout.nodes.keys()].map((k) => place(k)!).filter(Boolean);
@@ -520,8 +548,8 @@ export default function DiagramTab({ connId, schema: schema0, table: table0, pro
               const fromTable = byKey.get(keys.from);
               const toTable = byKey.get(keys.to);
               if (!from || !to || !fromTable || !toTable) return null;
-              const fromRow = anchorRow(fromTable, columnMode, r.fromColumns);
-              const toRow = anchorRow(toTable, columnMode, r.toColumns);
+              const fromRow = anchorRow(fromTable, columnMode, r.fromColumns, expanded.has(keys.from));
+              const toRow = anchorRow(toTable, columnMode, r.toColumns, expanded.has(keys.to));
               let a: Anchor;
               let b: Anchor;
               let path: string;
@@ -557,7 +585,8 @@ export default function DiagramTab({ connId, schema: schema0, table: table0, pro
               const key = tableKey(tb.schema, tb.name);
               const p = place(key);
               if (!p) return null;
-              const v = visibleColumns(tb, columnMode);
+              const open = expanded.has(key);
+              const v = visibleColumns(tb, columnMode, open);
               const dim =
                 (focus && focus !== key && !relations.some((r) => touches(r, key) && touches(r, focus))) ||
                 (matches !== null && !matches.has(key));
@@ -606,10 +635,20 @@ export default function DiagramTab({ connId, schema: schema0, table: table0, pro
                       </g>
                     );
                   })}
-                  {!lod && columnMode !== "names" && v.hidden > 0 && (
-                    <text className="er-more" x={14} y={p.h - 7}>
-                      {t("+{n} columnas más", { n: v.hidden })}
-                    </text>
+                  {!lod && columnMode !== "names" && (v.hidden > 0 || (open && !exporting && visibleColumns(tb, columnMode).hidden > 0)) && (
+                    <g
+                      className="er-toggle"
+                      role="button"
+                      aria-expanded={open}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                      onClick={() => toggleExpanded(key)}
+                    >
+                      <rect x={1} y={p.h - 21} width={p.w - 2} height={20} rx={8} />
+                      <text className="er-more" x={14} y={p.h - 7}>
+                        {open ? t("Mostrar menos") : t("+{n} columnas más", { n: v.hidden })}
+                      </text>
+                    </g>
                   )}
                 </g>
               );
