@@ -48,6 +48,8 @@ export interface SqlEditorHandle {
   setSchema: (schema: Record<string, string[]>) => void;
   setExtras: (extras: EditorExtras) => void;
   focus: () => void;
+  /** Pone el cursor en esa posición del texto y la trae a la vista. */
+  reveal: (position: number) => void;
   /** La sentencia donde está el cursor, con su posición en el texto; `null` si hay una selección o está vacío. */
   cursorStatement: () => { from: number; text: string; before: string } | null;
   /** Subraya un trozo del texto con su explicación; `null` lo quita. Cualquier cambio del texto también lo quita. */
@@ -460,6 +462,13 @@ const SqlEditor = forwardRef<SqlEditorHandle, Props>(function SqlEditor(
       });
     },
     focus: () => view.current?.focus(),
+    reveal: (position) => {
+      const v = view.current;
+      if (!v) return;
+      const anchor = Math.min(position, v.state.doc.length);
+      v.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: "start", yMargin: 20 }) });
+      v.focus();
+    },
     cursorStatement: () => {
       const v = view.current;
       if (!v || !v.state.selection.main.empty) return null;

@@ -2503,3 +2503,37 @@ button.engine-card:hover {
 .app.no-sidebar > .sidebar,
 .app.no-sidebar > .resizer { display: none; }
 .sidebar-rail { display: flex; flex-direction: column; align-items: flex-start; padding: 10px 0 0 8px; background: var(--surface); border-right: 1px solid var(--border); min-height: 0; }
+
+/* Modelo: SQL a la izquierda y su diagrama a la derecha */
+.model-tab {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+}
+.model-editor {
+  flex: none;
+}
+.model-split {
+  flex: none;
+  width: 5px;
+  cursor: col-resize;
+  border-left: 1px solid var(--border);
+}
+.model-split:hover {
+  background: var(--accent-soft);
+}
+.model-diagram {
+  flex: 1;
+  min-width: 0;
+}
+.model-warnings {
+  flex: none;
+  max-height: 30%;
+  overflow: auto;
+  margin: 0;
+  padding: 8px 12px;
+  list-style: none;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 12px;
+}

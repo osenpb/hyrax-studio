@@ -135,6 +135,8 @@ interface Props {
   onNew: (engine?: Engine) => void;
   /** Esconder la barra para dar todo el ancho al contenido. */
   onHide?: () => void;
+  /** Abre un modelo nuevo, que no pertenece a ninguna conexión. */
+  onNewModel?: () => void;
   onEdit: (profile: ConnectionProfile) => void;
   /** Abre el diálogo de acceso para IA de una conexión. */
   onAiAccess?: (profile: ConnectionProfile) => void;
@@ -895,6 +897,11 @@ export default function Sidebar(props: Props) {
         <button className="ghost icon-btn" title={t("Nueva conexión")} onClick={() => props.onNew()}>
           <Icon name="plus" size={15} />
         </button>
+        {props.onNewModel && (
+          <button className="ghost icon-btn" title={t("Nuevo modelo (diagrama desde SQL)")} aria-label={t("Nuevo modelo (diagrama desde SQL)")} onClick={props.onNewModel}>
+            <Icon name="foreign" size={15} />
+          </button>
+        )}
         {props.onAiPanel && (
           <button className="ghost icon-btn" title={t("Acceso para IA")} aria-label={t("Acceso para IA")} onClick={props.onAiPanel}>
             <Icon name="lock" size={15} />

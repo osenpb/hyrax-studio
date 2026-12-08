@@ -32,7 +32,9 @@ interface Props {
   table?: string;
   production: boolean;
   onOpenTable: (schema: string, table: string) => void;
-  onOpenDdl: (schema: string, table: string) => void;
+  onOpenDdl?: (schema: string, table: string) => void;
+  /** Tablas leídas de un script: se dibujan sin base de datos y `onOpenTable` lleva a su definición. */
+  model?: ErGraph;
 }
 
 interface View {
@@ -81,11 +83,12 @@ function groupHue(index: number): number {
 }
 
 /** Diagrama entidad-relación de un esquema o de una tabla y sus vecinas. */
-export default function DiagramTab({ connId, schema: schema0, table: table0, production, onOpenTable, onOpenDdl }: Props) {
+export default function DiagramTab({ connId, schema: schema0, table: table0, production, onOpenTable, onOpenDdl, model }: Props) {
   // El alcance puede cambiar dentro de la pestaña: de todo el esquema a una tabla y sus vecinas, y de una tabla a otra.
   const [scope, setScope] = useState<{ schema: string; table?: string }>({ schema: schema0, table: table0 });
   const { schema, table } = scope;
-  const [graph, setGraph] = useState<ErGraph | null>(null);
+  const [loaded, setGraph] = useState<ErGraph | null>(null);
+  const graph = model ?? loaded;
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [columnMode, setColumnMode] = useState<ColumnMode>("keys");
@@ -111,7 +114,9 @@ export default function DiagramTab({ connId, schema: schema0, table: table0, pro
     | null
   >(null);
 
+  const fromModel = model !== undefined;
   useEffect(() => {
+    if (fromModel) return;
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -128,7 +133,17 @@ export default function DiagramTab({ connId, schema: schema0, table: table0, pro
     return () => {
       cancelled = true;
     };
-  }, [connId, schema, table, depth, reload]);
+  }, [connId, schema, table, depth, reload, fromModel]);
+
+  // En un modelo se vuelve a encajar cuando aparecen o desaparecen tablas, no con cada cambio de una columna.
+  const modelTables = useRef("");
+  useEffect(() => {
+    if (!model) return;
+    const names = model.tables.map((tb) => tableKey(tb.schema, tb.name)).join("\n");
+    if (names === modelTables.current) return;
+    modelTables.current = names;
+    fitted.current = false;
+  }, [model]);
 
   // El lienzo ocupa todo el espacio libre: se mide para poder encajar el diagrama.
   useLayoutEffect(() => {
@@ -198,6 +213,8 @@ export default function DiagramTab({ connId, schema: schema0, table: table0, pro
   // Al cargar un diagrama nuevo (o cambiar entre claves y todas las columnas) se encaja en pantalla.
   useEffect(() => {
     if (!graph || fitted.current) return;
+    // Un modelo restaurado en una pestaña oculta todavía no tiene tamaño: se encaja al mostrarse.
+    if (fromModel && !host.current?.clientWidth) return;
     fitted.current = true;
     fit();
   }, [graph, fit]);
@@ -356,9 +373,11 @@ export default function DiagramTab({ connId, schema: schema0, table: table0, pro
   return (
     <div className={"tab-body" + (production ? " is-prod" : "")}>
       <div className="toolbar wrap">
-        <span className="chip chip-plain">
-          <Icon name="foreign" size={13} /> {table ? `${schema}.${table}` : schema}
-        </span>
+        {!model && (
+          <span className="chip chip-plain">
+            <Icon name="foreign" size={13} /> {table ? `${schema}.${table}` : schema}
+          </span>
+        )}
         {table && (
           <button className="small" onClick={() => setScope({ schema })} title={t("Dibuja todas las tablas del esquema")}>
             <Icon name="database" size={12} /> {t("Todo el esquema")}
@@ -444,9 +463,11 @@ export default function DiagramTab({ connId, schema: schema0, table: table0, pro
           <Icon name="download" size={13} /> PNG
         </button>
         {saved && <span className="chip chip-plain">{t("Guardado")}: {saved}</span>}
-        <button onClick={() => setReload((r) => r + 1)} disabled={loading}>
-          <Icon name="refresh" size={13} /> {t("Refrescar")}
-        </button>
+        {!model && (
+          <button onClick={() => setReload((r) => r + 1)} disabled={loading}>
+            <Icon name="refresh" size={13} /> {t("Refrescar")}
+          </button>
+        )}
       </div>
 
       {error && (
@@ -465,7 +486,7 @@ export default function DiagramTab({ connId, schema: schema0, table: table0, pro
       <div className="er-host" ref={host}>
         {graph && graph.tables.length === 0 && !loading && (
           <div className="empty-hint">
-            <p>{t("Este esquema no tiene tablas.")}</p>
+            <p>{model ? t("Pega o escribe sentencias CREATE TABLE para ver el diagrama.") : t("Este esquema no tiene tablas.")}</p>
           </div>
         )}
         <svg
@@ -625,12 +646,14 @@ export default function DiagramTab({ connId, schema: schema0, table: table0, pro
             </span>
             <span className="spacer" />
             <button className="small" onClick={() => onOpenTable(selectedTable.schema, selectedTable.name)}>
-              <Icon name="open" size={12} /> {t("Abrir datos")}
+              <Icon name={model ? "code" : "open"} size={12} /> {model ? t("Ver en el SQL") : t("Abrir datos")}
             </button>
-            <button className="small" onClick={() => onOpenDdl(selectedTable.schema, selectedTable.name)}>
-              <Icon name="code" size={12} /> {t("Ver DDL")}
-            </button>
-            {(table === undefined || tableKey(selectedTable.schema, selectedTable.name) !== tableKey(schema, table)) && (
+            {onOpenDdl && (
+              <button className="small" onClick={() => onOpenDdl(selectedTable.schema, selectedTable.name)}>
+                <Icon name="code" size={12} /> {t("Ver DDL")}
+              </button>
+            )}
+            {!model && (table === undefined || tableKey(selectedTable.schema, selectedTable.name) !== tableKey(schema, table)) && (
               <button className="small" onClick={() => setScope({ schema: selectedTable.schema, table: selectedTable.name })}>
                 <Icon name="foreign" size={12} /> {t("Diagrama de esta tabla")}
               </button>
@@ -638,7 +661,9 @@ export default function DiagramTab({ connId, schema: schema0, table: table0, pro
           </>
         ) : (
           <span className="muted">
-            {t("Arrastra el fondo para mover, la rueda hace zoom, arrastra una tabla para recolocarla, doble clic abre sus datos. * = no admite NULL.")}
+            {model
+              ? t("Arrastra el fondo para mover, la rueda hace zoom, arrastra una tabla para recolocarla, doble clic va a su SQL. * = no admite NULL.")
+              : t("Arrastra el fondo para mover, la rueda hace zoom, arrastra una tabla para recolocarla, doble clic abre sus datos. * = no admite NULL.")}
           </span>
         )}
       </div>

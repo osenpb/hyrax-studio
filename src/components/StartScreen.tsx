@@ -10,12 +10,13 @@ interface Props {
   profiles: ConnectionProfile[];
   onNew: (engine: Engine) => void;
   onImport: () => void;
+  onNewModel: () => void;
   onOpen: (profile: ConnectionProfile) => void;
   logo: string;
 }
 
 /** Pantalla de inicio: una lista simple y rápida, sin tarjetas pesadas ni imágenes por conexión. */
-export default function StartScreen({ profiles, onNew, onImport, onOpen, logo }: Props) {
+export default function StartScreen({ profiles, onNew, onImport, onNewModel, onOpen, logo }: Props) {
   const ordered = sortByRecent(profiles, recentIds());
   /** Escondidas al llegar: la portada no enseña servidores ni usuarios sin pedirlo. */
   const [shown, setShown] = useState(false);
@@ -63,6 +64,14 @@ export default function StartScreen({ profiles, onNew, onImport, onOpen, logo }:
       <div className="start-new">
         <button onClick={onImport} title={t("Lee un data-sources.json de DBeaver o un servers.json de pgAdmin. No importa contraseñas.")}>
           <Icon name="download" size={13} /> {t("Importar de DBeaver o pgAdmin…")}
+        </button>
+      </div>
+
+      <h2 className="start-title">{t("Modelos")}</h2>
+      <p className="start-empty">{t("Diseña tablas en SQL y míralas como diagrama, sin base de datos.")}</p>
+      <div className="start-new">
+        <button onClick={onNewModel}>
+          <Icon name="foreign" size={13} /> {t("Nuevo modelo")}
         </button>
       </div>
 

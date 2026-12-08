@@ -42,6 +42,7 @@ import RedisKeysTab from "./components/RedisKeysTab";
 import RedisServerTab from "./components/RedisServerTab";
 import RedisPubSubTab from "./components/RedisPubSubTab";
 import DiagramTab from "./components/DiagramTab";
+import ModelTab from "./components/ModelTab";
 import OpsTab from "./components/OpsTab";
 import ReviewTab from "./components/ReviewTab";
 import SchemaCompareDialog, { type CompareRequest } from "./components/SchemaCompareDialog";
@@ -57,7 +58,7 @@ import { rank } from "./fuzzy";
 
 interface Tab {
   id: string;
-  kind: "table" | "sql" | "ddl" | "collection" | "shell" | "ops" | "diagram" | "review" | "schemadiff" | "kvkey" | "kvconsole" | "kvserver" | "kvpubsub" | "kvkeys";
+  kind: "table" | "sql" | "ddl" | "collection" | "shell" | "ops" | "diagram" | "review" | "schemadiff" | "kvkey" | "kvconsole" | "kvserver" | "kvpubsub" | "kvkeys" | "model";
   connId: string;
   title: string;
   schema?: string;
@@ -86,7 +87,7 @@ interface Tab {
 const MAX_PINS = 8;
 
 const restoredTabs = (saved: SavedSession): Tab[] =>
-  saved.tabs.map((t) => ({ id: t.id, kind: t.kind, connId: t.connId, title: t.title, schema: t.schema, table: t.table, initialSql: t.text, restored: true }));
+  saved.tabs.map((t) => ({ id: t.id, kind: t.kind, connId: t.connId, title: t.title, schema: t.schema, table: t.table, initialSql: t.text, restored: t.kind !== "model" }));
 
 /** Cuánto vale el índice de nombres de la búsqueda entre todas las bases antes de volver a leerlo. */
 const INDEX_TTL_MS = 2 * 60 * 1000;
@@ -579,6 +580,14 @@ export default function App() {
     setActiveTab(id);
   };
 
+  /** Un modelo nuevo: tablas diseñadas en SQL y dibujadas sin base de datos. El id es único para que no herede
+   * las posiciones guardadas de otro modelo. */
+  const openModel = () => {
+    const id = `md:${Date.now()}`;
+    setTabs((prev) => [...prev, { id, kind: "model", connId: "", title: tr("Modelo") }]);
+    setActiveTab(id);
+  };
+
   /** Abre el monitor de operaciones (sesiones, bloqueos, estadísticas, roles…) de una sesión de PostgreSQL. */
   const openOps = (connId: string) => {
     const id = `o:${connId}`;
@@ -973,6 +982,12 @@ export default function App() {
         run: () => sqlTarget && openSql(sqlTarget),
       },
       {
+        key: "model",
+        label: tr("Nuevo modelo (diagrama desde SQL)"),
+        icon: <Icon name="foreign" size={14} />,
+        run: openModel,
+      },
+      {
         key: "schema-compare",
         label: tr("Comparar esquemas…"),
         detail: sqlTarget ? nameOf(sqlTarget) : tr("conéctate primero"),
@@ -1133,6 +1148,7 @@ export default function App() {
         theme={theme}
         onCycleTheme={cycleTheme}
         onSettings={() => setSettingsOpen(true)}
+        onNewModel={openModel}
         onSelectConn={setSelectedConn}
         onConnect={connect}
         onDisconnect={disconnect}
@@ -1234,6 +1250,8 @@ export default function App() {
                       ? `${profiles.find((p) => p.id === t.connId)?.name ?? ""} · ${serverLabelOf(t.connId)}`
                       : t.kind === "table"
                       ? `${nameOf(t.connId)} · ${t.schema}.${t.table}`
+                      : t.kind === "model"
+                      ? t.title
                       : nameOf(t.connId)
                 }
               >
@@ -1251,7 +1269,7 @@ export default function App() {
                         ? "settings"
                         : t.kind === "schemadiff"
                           ? "compare"
-                          : t.kind === "diagram"
+                          : t.kind === "diagram" || t.kind === "model"
                           ? "foreign"
                           : t.kind === "review"
                             ? "alert"
@@ -1320,6 +1338,7 @@ export default function App() {
               logo={logoLarge}
               onNew={(engine) => setDialog({ profile: null, engine })}
               onImport={() => void startImport()}
+              onNewModel={openModel}
               onOpen={(profile) => {
                 // La conexión se abre en el árbol: con la barra escondida no se vería nada.
                 setSidebarHidden(false);
@@ -1337,6 +1356,16 @@ export default function App() {
                   text={t.initialSql}
                   onConnect={async () => {
                     if (await connect(profileOfSession(t.connId), databaseOfSession(t.connId), t.connId)) setSelectedConn(t.connId);
+                  }}
+                />
+              ) : t.kind === "model" ? (
+                <ModelTab
+                  id={t.id}
+                  initialSql={t.initialSql}
+                  onTitle={(title) => renameTab(t.id, title)}
+                  onTextChange={(text) => {
+                    sqlTexts.current[t.id] = text;
+                    persistSoon();
                   }}
                 />
               ) : t.kind === "schemadiff" ? (
