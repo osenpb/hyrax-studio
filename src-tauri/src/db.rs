@@ -592,7 +592,25 @@ const AI_DENIED_FUNCTIONS: [&str; 27] = [
 ];
 
 /// Familias enteras que se rechazan por el comienzo del nombre.
-const AI_DENIED_PREFIXES: [&str; 18] = [
+const AI_DENIED_PREFIXES: [&str; 33] = [
+    // Convierten una fila entera en un valor y la reparten por claves: el enmascarado, que va por el nombre de la
+    // columna, ya no reconoce el secreto (`jsonb_each_text(to_jsonb(t))`, `to_jsonb(t) ->> ('pass'||'word')`).
+    "to_json",
+    "to_jsonb",
+    "row_to_json",
+    "json_each",
+    "jsonb_each",
+    "json_populate",
+    "jsonb_populate",
+    "json_to_record",
+    "jsonb_to_record",
+    "hstore",
+    // Catálogos que guardan valores de las columnas (los más frecuentes, los histogramas) o el texto de otras consultas.
+    "pg_stats",
+    "pg_statistic",
+    "pg_stat_statements",
+    "pg_stat_activity",
+    "pg_prepared_",
     "dblink",
     "crosstab",
     "query_to_xml",
@@ -800,6 +818,27 @@ SELECT 2"] {
             assert!(check_ai_sql(sql).is_err(), "{sql}");
         }
         for sql in [r#"SELECT "created_at", "my column" FROM "Orders""#, "SELECT 'U&\"x' AS label", "SELECT lower(name) FROM t"] {
+            assert!(check_ai_sql(sql).is_ok(), "{sql}");
+        }
+    }
+
+    #[test]
+    fn ai_sql_refuses_what_turns_a_row_into_values_or_reads_statistics() {
+        for sql in [
+            "SELECT * FROM jsonb_each_text(to_jsonb((SELECT t FROM users t LIMIT 1)))",
+            "SELECT to_jsonb(t) ->> ('pass' || 'word') FROM users t",
+            "SELECT row_to_json(t) FROM users t",
+            "SELECT * FROM json_each_text('{}')",
+            "SELECT * FROM jsonb_populate_record(NULL::users, '{}')",
+            "SELECT * FROM pg_stats WHERE tablename = 'users'",
+            "SELECT most_common_vals FROM pg_catalog.pg_stats",
+            "SELECT * FROM pg_statistic",
+            "SELECT query FROM pg_stat_statements",
+            "SELECT query FROM pg_stat_activity",
+        ] {
+            assert!(check_ai_sql(sql).is_err(), "{sql}");
+        }
+        for sql in ["SELECT json_agg(id) FROM users", "SELECT jsonb_build_object('id', id) FROM users", "SELECT count(*) FROM pg_stat_user_tables"] {
             assert!(check_ai_sql(sql).is_ok(), "{sql}");
         }
     }
