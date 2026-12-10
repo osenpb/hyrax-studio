@@ -170,10 +170,17 @@ pub async fn run(session: &KvSession, tool: &str, args: &Value) -> Result<(Value
     let db = database(args, session.default_db)?;
     match tool {
         "list_redis_databases" => {
-            let all = browse::databases(session).await?;
-            let used: Vec<_> = all.into_iter().filter(|d| d.keys > 0).collect();
+            // Un usuario de solo lectura suele no tener `INFO`: entonces solo se puede contar la base por omisión.
+            let (used, note) = match browse::databases(session).await {
+                Ok(all) => (all.into_iter().filter(|d| d.keys > 0).collect::<Vec<_>>(), None),
+                Err(_) => {
+                    let keys: u64 = session.run(session.default_db, &redis::cmd("DBSIZE")).await?;
+                    let only = vec![browse::DbInfo { index: session.default_db as u32, keys }];
+                    (only, Some("La cuenta no puede leer INFO: solo se cuenta la base por omisión. Pide una base con el argumento database."))
+                }
+            };
             let n = used.len() as u64;
-            Ok((json!({ "databases": used, "default": session.default_db }), Some(n)))
+            Ok((json!({ "databases": used, "default": session.default_db, "note": note }), Some(n)))
         }
         "scan_keys" => {
             let pattern = args.get("pattern").and_then(Value::as_str).unwrap_or("").trim();

@@ -1,6 +1,7 @@
 //! Pruebas contra bases reales y desechables. Ignoradas por omisión: solo las ejecuto yo, contra contenedores.
 //! PostgreSQL: las variables `HYRAX_WRITE_TEST_*` (base `scratch`). MongoDB: `HYRAX_MCP_MONGO_HOST` y `_PORT`
-//! (sin autenticación; solo toca la base `hyrax_mcp`). Todo pasa por `channel::handle`, igual que una petición real.
+//! (sin autenticación; solo toca la base `hyrax_mcp`). Redis: `HYRAX_MCP_REDIS_PORT` (sin ACL) y
+//! `HYRAX_MCP_REDIS_ACL_PORT` (usuarios `lector` y `escritor`); solo toca claves `hyrax-mcp:`. Todo pasa por `channel::handle`, igual que una petición real.
 
 use std::path::PathBuf;
 
@@ -620,5 +621,138 @@ async fn mongo_tells_a_reader_from_an_account_that_can_write() {
         assert_eq!(found, expected, "{id}");
     }
     db.run_command(doc! { "dropUser": "reader" }).await.unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// --- Redis ----------------------------------------------------------------------------------------
+
+fn redis_profile(id: &str, port: u16, user: &str, password: &str) -> Value {
+    json!({ "id": id, "name": id, "host": "127.0.0.1", "port": port, "database": "", "user": user, "password": password, "engine": "redis" })
+}
+
+async fn seed(session: &crate::kv::KvSession, args: &[&str]) {
+    let mut cmd = redis::cmd(args[0]);
+    for a in &args[1..] {
+        cmd.arg(*a);
+    }
+    session.run::<redis::Value>(0, &cmd).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "necesita un Redis desechable (HYRAX_MCP_REDIS_PORT)"]
+async fn redis_tools_read_mask_and_can_never_change_anything() {
+    let port: u16 = std::env::var("HYRAX_MCP_REDIS_PORT").expect("falta HYRAX_MCP_REDIS_PORT").parse().unwrap();
+    let dir = temp("redis");
+    write_profiles(&dir, json!([redis_profile("r1", port, "", "")]));
+    let admin = crate::kv::open(&crate::profiles::find(&dir, "r1").unwrap()).await.unwrap();
+    seed(&admin, &["SET", "hyrax-mcp:plain", "hola"]).await;
+    seed(&admin, &["SET", "hyrax-mcp:doc", r#"{"user":"ana","token":"tok-SECRET"}"#]).await;
+    seed(&admin, &["SET", "hyrax-mcp:reset_token:abc123", "SECRET-VALUE"]).await;
+    seed(&admin, &["HSET", "hyrax-mcp:user:1", "email", "a@b.c", "password_hash", "HASH-SECRET", "profile", r#"{"name":"Ana","api_key":"KEY-SECRET"}"#]).await;
+    seed(&admin, &["RPUSH", "hyrax-mcp:queue", "uno", "dos"]).await;
+    seed(&admin, &["XADD", "hyrax-mcp:events", "*", "kind", "login", "secret", "STREAM-SECRET"]).await;
+
+    let ctx = Context::new(&dir);
+    ctx.grants.grant("r1", "cache", Engine::Redis, false, Level::Data, 30, None, "r1").unwrap();
+    let args = |extra: Value| {
+        let mut full = json!({ "connection": "cache" });
+        full.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        full
+    };
+
+    let dbs = call(&ctx, "list_redis_databases", args(json!({}))).await;
+    assert!(ok(&dbs).to_string().contains("\"index\":0"), "{dbs}");
+
+    // El listado oculta las claves con nombre de secreto y trae tipo y TTL de las demás.
+    let scan = call(&ctx, "scan_keys", args(json!({ "pattern": "hyrax-mcp:*", "count": 200 }))).await;
+    let mut names: Vec<String> = Vec::new();
+    let mut cursor = ok(&scan)["cursor"].as_str().unwrap().to_string();
+    let mut page = ok(&scan).clone();
+    let mut hidden = 0;
+    loop {
+        names.extend(page["keys"].as_array().unwrap().iter().map(|k| k["key"].as_str().unwrap().to_string()));
+        hidden += page["hiddenKeys"].as_u64().unwrap();
+        if cursor == "0" {
+            break;
+        }
+        let next = call(&ctx, "scan_keys", args(json!({ "pattern": "hyrax-mcp:*", "count": 200, "cursor": cursor }))).await;
+        page = ok(&next).clone();
+        cursor = page["cursor"].as_str().unwrap().to_string();
+    }
+    assert!(names.contains(&"hyrax-mcp:plain".to_string()) && names.contains(&"hyrax-mcp:user:1".to_string()), "{names:?}");
+    assert!(!names.iter().any(|n| n.contains("reset_token")) && hidden == 1, "{names:?} ocultas: {hidden}");
+
+    // Un patrón o una clave con nombre de secreto se rechazan.
+    for (tool, extra) in [("scan_keys", json!({ "pattern": "*token*" })), ("key_info", json!({ "key": "hyrax-mcp:reset_token:abc123" })), ("get_key", json!({ "key": "hyrax-mcp:reset_token:abc123" }))] {
+        let answer = call(&ctx, tool, args(extra.clone())).await;
+        assert!(error(&answer).contains("dato sensible") && !answer.to_string().contains("SECRET-VALUE"), "{extra}: {answer}");
+    }
+
+    let info = call(&ctx, "key_info", args(json!({ "key": "hyrax-mcp:user:1" }))).await;
+    assert_eq!(ok(&info)["type"], "hash");
+    assert_eq!(ok(&info)["length"], 3);
+
+    // Los valores salen enmascarados, también dentro de JSON y de streams.
+    for (key, must_not) in [("hyrax-mcp:user:1", ["HASH-SECRET", "KEY-SECRET"].as_slice()), ("hyrax-mcp:doc", &["tok-SECRET"]), ("hyrax-mcp:events", &["STREAM-SECRET"])] {
+        let answer = call(&ctx, "get_key", args(json!({ "key": key }))).await;
+        let text = ok(&answer).to_string();
+        for secret in must_not {
+            assert!(!text.contains(secret), "{key}: {text}");
+        }
+        assert!(text.contains("oculto"), "{key}: {text}");
+    }
+    let hash = call(&ctx, "get_key", args(json!({ "key": "hyrax-mcp:user:1" }))).await;
+    assert!(ok(&hash).to_string().contains("a@b.c") && ok(&hash).to_string().contains("Ana"));
+    let list = call(&ctx, "get_key", args(json!({ "key": "hyrax-mcp:queue" }))).await;
+    assert!(ok(&list).to_string().contains("uno"));
+    let plain = call(&ctx, "get_key", args(json!({ "key": "hyrax-mcp:plain" }))).await;
+    assert!(ok(&plain).to_string().contains("hola"));
+
+    // Con solo estructura no se leen valores.
+    ctx.grants.grant("r1", "cache", Engine::Redis, false, Level::Structure, 30, None, "r1").unwrap();
+    
+    let denied = call(&ctx, "get_key", args(json!({ "key": "hyrax-mcp:plain" }))).await;
+    assert!(denied.get("error").is_some() && !denied.to_string().contains("hola"), "{denied}");
+    assert!(call(&ctx, "key_info", args(json!({ "key": "hyrax-mcp:plain" }))).await.get("error").is_none());
+    ctx.grants.grant("r1", "cache", Engine::Redis, false, Level::Data, 30, None, "r1").unwrap();
+
+    // Un nombre con órdenes dentro es solo un nombre: no existe, y nada se borró.
+    let before: i64 = admin.run(0, &redis::cmd("DBSIZE")).await.unwrap();
+    for key in ["hyrax-mcp:plain\r\nFLUSHALL\r\n", "x\r\nDEL hyrax-mcp:plain", "*1\r\n$8\r\nFLUSHALL\r\n"] {
+        let answer = call(&ctx, "get_key", args(json!({ "key": key }))).await;
+        assert!(answer.get("error").is_some(), "{key}: {answer}");
+    }
+    let after: i64 = admin.run(0, &redis::cmd("DBSIZE")).await.unwrap();
+    assert_eq!(before, after);
+    assert_eq!(admin.run::<String>(0, &redis::cmd("GET").arg("hyrax-mcp:plain")).await.unwrap(), "hola");
+
+    // Ninguna herramienta de escritura existe.
+    for tool in ["set", "del", "flushall", "eval", "execute", "config"] {
+        assert!(call(&ctx, tool, args(json!({ "key": "k" }))).await.get("error").is_some(), "{tool}");
+    }
+    // Sin ACL la cuenta puede escribir.
+    assert!(super::privileges::redis_can_write(&admin).await);
+
+    for key in ["hyrax-mcp:plain", "hyrax-mcp:doc", "hyrax-mcp:reset_token:abc123", "hyrax-mcp:user:1", "hyrax-mcp:queue", "hyrax-mcp:events"] {
+        seed(&admin, &["DEL", key]).await;
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+#[ignore = "necesita un Redis desechable con usuarios (HYRAX_MCP_REDIS_ACL_PORT: `lector`/lectorpw solo lee, `escritor`/escritorpw escribe)"]
+async fn redis_account_permissions_are_read_from_the_server() {
+    let port: u16 = std::env::var("HYRAX_MCP_REDIS_ACL_PORT").expect("falta HYRAX_MCP_REDIS_ACL_PORT").parse().unwrap();
+    let dir = temp("redis-acl");
+    write_profiles(&dir, json!([redis_profile("ro", port, "lector", "lectorpw"), redis_profile("rw", port, "escritor", "escritorpw")]));
+    let reader = crate::kv::open(&crate::profiles::find(&dir, "ro").unwrap()).await.unwrap();
+    let writer = crate::kv::open(&crate::profiles::find(&dir, "rw").unwrap()).await.unwrap();
+    assert!(!super::privileges::redis_can_write(&reader).await, "un usuario +@read no puede escribir");
+    assert!(super::privileges::redis_can_write(&writer).await);
+
+    // La cuenta de solo lectura puede usar las herramientas.
+    let ctx = Context::new(&dir);
+    ctx.grants.grant("ro", "ro", Engine::Redis, true, Level::Data, 30, Some("ro"), "ro").unwrap();
+    assert!(call(&ctx, "list_redis_databases", json!({ "connection": "ro" })).await.get("error").is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
