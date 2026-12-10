@@ -26,8 +26,8 @@ pub async fn mcp_grant(
 ) -> Result<GrantInfo, String> {
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
     let profile = profiles::find(&dir, &id)?;
-    if !matches!(profile.engine, Engine::Postgres | Engine::Mongodb) {
-        return Err("Esta conexión es de un motor que todavía no admite acceso para la IA (por ahora PostgreSQL y MongoDB).".to_string());
+    if !matches!(profile.engine, Engine::Postgres | Engine::Mongodb | Engine::Redis) {
+        return Err("Esta conexión es de un motor que todavía no admite acceso para la IA (por ahora PostgreSQL, MongoDB y Redis).".to_string());
     }
     let alias = alias.filter(|a| !a.trim().is_empty()).unwrap_or_else(|| profile.name.clone());
     // Se comprueba antes de dar el acceso, para que no exista ni un instante sin la confirmación. Con el nombre mal

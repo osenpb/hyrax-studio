@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use mongodb::Client;
 
 use crate::db::Session;
+use crate::kv::KvSession;
 use crate::models::Engine;
 use crate::profiles;
 
@@ -21,6 +22,7 @@ pub struct Backends {
     dir: PathBuf,
     pg: Mutex<HashMap<String, Arc<Session>>>,
     mongo: Mutex<HashMap<String, Arc<MongoHandle>>>,
+    redis: Mutex<HashMap<String, Arc<KvSession>>>,
 }
 
 /// El error al abrir no cuenta nada de la conexión (host, usuario, ruta): el detalle se queda en Hyrax.
@@ -28,7 +30,7 @@ const OPEN_FAILED: &str = "No se pudo abrir la conexión de la IA con esa base d
 
 impl Backends {
     pub fn new(dir: PathBuf) -> Backends {
-        Backends { dir, pg: Mutex::new(HashMap::new()), mongo: Mutex::new(HashMap::new()) }
+        Backends { dir, pg: Mutex::new(HashMap::new()), mongo: Mutex::new(HashMap::new()), redis: Mutex::new(HashMap::new()) }
     }
 
     fn profile(&self, id: &str, engine: Engine) -> Result<crate::models::ConnectionProfile, String> {
@@ -66,17 +68,32 @@ impl Backends {
         Ok(map.entry(id.to_string()).or_insert(handle).clone())
     }
 
+    /// La sesión de Redis de la IA para `id`. Es solo lectura por construcción: las herramientas arman sus propias
+    /// órdenes (`mcp/kv_tools.rs`) y la sesión nunca habilita la escritura.
+    pub async fn redis(&self, id: &str) -> Result<Arc<KvSession>, String> {
+        if let Some(open) = self.redis.lock().unwrap().get(id).cloned() {
+            return Ok(open);
+        }
+        let profile = self.profile(id, Engine::Redis)?;
+        let session = crate::kv::open(&profile).await.map_err(|_| OPEN_FAILED.to_string())?;
+        let session = Arc::new(session);
+        let mut map = self.redis.lock().unwrap();
+        Ok(map.entry(id.to_string()).or_insert(session).clone())
+    }
+
     /// Cierra las conexiones de `id`.
     pub fn forget(&self, id: &str) {
         let a = self.pg.lock().unwrap().remove(id);
         let b = self.mongo.lock().unwrap().remove(id);
-        drop((a, b));
+        let c = self.redis.lock().unwrap().remove(id);
+        drop((a, b, c));
     }
 
     /// Cierra todas las que no estén en `keep` (accesos que ya caducaron).
     pub fn retain(&self, keep: &HashSet<String>) {
         self.pg.lock().unwrap().retain(|id, _| keep.contains(id));
         self.mongo.lock().unwrap().retain(|id, _| keep.contains(id));
+        self.redis.lock().unwrap().retain(|id, _| keep.contains(id));
     }
 
     pub fn clear(&self) {
@@ -85,6 +102,6 @@ impl Backends {
 
     #[cfg(test)]
     pub fn open_count(&self) -> usize {
-        self.pg.lock().unwrap().len() + self.mongo.lock().unwrap().len()
+        self.pg.lock().unwrap().len() + self.mongo.lock().unwrap().len() + self.redis.lock().unwrap().len()
     }
 }

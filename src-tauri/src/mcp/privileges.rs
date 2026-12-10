@@ -7,6 +7,7 @@ use mongodb::Client;
 use serde::Serialize;
 
 use super::backends::Backends;
+use crate::kv::KvSession;
 use crate::db::{err, Session};
 use crate::models::Engine;
 
@@ -94,6 +95,48 @@ async fn mongo_write_access(client: &Client) -> Result<bool, String> {
     Ok(mongo_can_write(&status))
 }
 
+/// Órdenes de ejemplo que cambian datos, estructura o la configuración, una por familia. `ACL DRYRUN` dice si el usuario
+/// podría ejecutarlas sin ejecutarlas.
+const REDIS_WRITES: [&[&str]; 13] = [
+    &["SET", "hyrax:probe", "1"],
+    &["DEL", "hyrax:probe"],
+    &["EXPIRE", "hyrax:probe", "1"],
+    &["RENAME", "hyrax:probe", "hyrax:probe2"],
+    &["HSET", "hyrax:probe", "f", "1"],
+    &["LPUSH", "hyrax:probe", "1"],
+    &["SADD", "hyrax:probe", "1"],
+    &["ZADD", "hyrax:probe", "1", "m"],
+    &["XADD", "hyrax:probe", "*", "f", "1"],
+    &["FLUSHALL"],
+    &["CONFIG", "SET", "maxmemory", "0"],
+    &["EVAL", "return 1", "0"],
+    &["PFADD", "hyrax:probe", "1"],
+];
+
+/// ¿Podría escribir el usuario de Redis? Se pregunta al servidor con `ACL DRYRUN` (Redis 7 o posterior), que no
+/// ejecuta nada. Si el servidor no lo entiende (versión anterior, sin ACL) no hay límites que comprobar: cuenta como
+/// que puede escribir, igual que un MongoDB sin autenticación.
+pub async fn redis_can_write(session: &KvSession) -> bool {
+    let db = session.default_db;
+    let Ok(user) = session.run::<String>(db, redis::cmd("ACL").arg("WHOAMI")).await else {
+        return true;
+    };
+    for command in REDIS_WRITES {
+        let mut cmd = redis::cmd("ACL");
+        cmd.arg("DRYRUN").arg(&user);
+        for part in command {
+            cmd.arg(*part);
+        }
+        match session.run::<String>(db, &cmd).await {
+            Ok(answer) if answer == "OK" => return true,
+            Ok(_) => {}
+            // `DRYRUN` desconocido o prohibido: no se puede asegurar nada.
+            Err(_) => return true,
+        }
+    }
+    false
+}
+
 /// ¿Podría escribir la cuenta tal como la usaría la IA?
 pub async fn can_write(backends: &Backends, id: &str, engine: Engine) -> Result<bool, String> {
     match engine {
@@ -102,6 +145,10 @@ pub async fn can_write(backends: &Backends, id: &str, engine: Engine) -> Result<
             Ok(write_access(&session).await?.can_write())
         }
         Engine::Mongodb => mongo_write_access(&backends.mongo(id).await?.client).await,
+        Engine::Redis => {
+            let session = backends.redis(id).await?;
+            Ok(redis_can_write(&session).await)
+        }
         _ => Ok(true),
     }
 }

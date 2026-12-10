@@ -1,5 +1,5 @@
 //! Las herramientas que se le ofrecen a la IA. Todas leen: ninguna escribe, borra ni cambia estructura.
-//! PostgreSQL y MongoDB (SQLite y Redis llegan después). Cada una exige un acceso activo con el nivel suficiente.
+//! PostgreSQL, MongoDB y Redis (SQLite llega después). Cada una exige un acceso activo con el nivel suficiente.
 
 use std::time::Duration;
 
@@ -71,7 +71,8 @@ fn admit(ctx: &Context, args: &Value, needs: Level, engine: Engine) -> Result<(S
 }
 
 pub fn is_tool(tool: &str) -> bool {
-    matches!(
+    super::kv_tools::is_tool(tool)
+        || matches!(
         tool,
         "list_schemas" | "list_tables" | "describe_table" | "run_query" | "explain" | "list_databases" | "list_collections" | "describe_collection" | "find" | "count" | "aggregate"
     )
@@ -81,6 +82,7 @@ pub async fn run(ctx: &Context, tool: &str, args: &Value) -> Done {
     match tool {
         "list_schemas" | "list_tables" | "describe_table" | "run_query" | "explain" => postgres(ctx, tool, args).await,
         "list_databases" | "list_collections" | "describe_collection" | "find" | "count" | "aggregate" => mongo(ctx, tool, args).await,
+        _ if super::kv_tools::is_tool(tool) => redis(ctx, tool, args).await,
         _ => Done::plain(Err("Herramienta desconocida.".to_string())),
     }
 }
@@ -164,6 +166,23 @@ async fn postgres_call(ctx: &Context, id: &str, tool: &str, args: &Value, sql: O
         }
         _ => Err("Herramienta desconocida.".to_string()),
     }
+}
+
+// --- Redis ----------------------------------------------------------------------------------------
+
+async fn redis(ctx: &Context, tool: &str, args: &Value) -> Done {
+    let needs = if tool == "get_key" { Level::Data } else { Level::Structure };
+    let (id, alias) = match admit(ctx, args, needs, Engine::Redis) {
+        Ok(ok) => ok,
+        Err(done) => return done,
+    };
+    let audit_query = super::kv_tools::audit_text(tool, args);
+    let outcome = async {
+        let session = ctx.backends.redis(&id).await?;
+        super::kv_tools::run(&session, tool, args).await
+    }
+    .await;
+    Done { connection: alias, query: audit_query, result: outcome.map_err(clip) }
 }
 
 // --- MongoDB --------------------------------------------------------------------------------------
@@ -273,7 +292,7 @@ mod tests {
 
     #[test]
     fn knows_exactly_its_tools_and_none_writes() {
-        for tool in ["list_schemas", "list_tables", "describe_table", "run_query", "explain", "list_databases", "list_collections", "describe_collection", "find", "count", "aggregate"] {
+        for tool in ["list_schemas", "list_tables", "describe_table", "run_query", "explain", "list_databases", "list_collections", "describe_collection", "find", "count", "aggregate", "list_redis_databases", "scan_keys", "key_info", "get_key"] {
             assert!(is_tool(tool), "{tool}");
         }
         for tool in ["insert", "update", "delete", "drop", "execute", "run_command", "apply", "write", "ping", ""] {
@@ -292,7 +311,7 @@ mod tests {
             })
             .collect();
         offered.sort();
-        let mut implemented: Vec<String> = ["list_schemas", "list_tables", "describe_table", "run_query", "explain", "list_databases", "list_collections", "describe_collection", "find", "count", "aggregate"].map(String::from).to_vec();
+        let mut implemented: Vec<String> = ["list_schemas", "list_tables", "describe_table", "run_query", "explain", "list_databases", "list_collections", "describe_collection", "find", "count", "aggregate", "list_redis_databases", "scan_keys", "key_info", "get_key"].map(String::from).to_vec();
         implemented.push("list_connections".to_string());
         implemented.sort();
         assert_eq!(offered, implemented);

@@ -6,6 +6,7 @@ pub mod channel;
 pub mod commands;
 pub mod consent;
 pub mod grants;
+pub mod kv_tools;
 pub mod mask;
 pub mod privileges;
 pub mod tools;
