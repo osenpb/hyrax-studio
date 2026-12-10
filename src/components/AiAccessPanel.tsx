@@ -8,7 +8,7 @@ import KvTable from "./KvTable";
 
 /** Motores con herramientas de IA. Los demás todavía no. */
 export function aiSupported(engine: ConnectionProfile["engine"]): boolean {
-  return engine === "postgres" || engine === "mongodb";
+  return engine === "postgres" || engine === "mongodb" || engine === "redis";
 }
 
 const ENGINE: Record<string, string> = { postgres: "PostgreSQL", mongodb: "MongoDB", sqlite: "SQLite", redis: "Redis" };
