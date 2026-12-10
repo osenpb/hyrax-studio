@@ -2309,6 +2309,19 @@ describe("menú contextual y eliminar", () => {
     expect(await within(dlg).findByRole("button", { name: "Dar acceso" })).toBeTruthy();
   });
 
+  it("una conexión de Redis también tiene el candado de acceso para la IA", async () => {
+    withRedisProfile = true;
+    const user = userEvent.setup();
+    render(<App />);
+    await inSidebar().findByText("redis_demo");
+    const locks = inSidebar().getAllByTitle("Acceso para IA");
+    // Cabecera + la de la conexión de PostgreSQL + la de Redis.
+    expect(locks.length).toBe(3);
+    await user.click(locks[locks.length - 1]);
+    const dlg = await screen.findByRole("dialog", { name: "Acceso para IA" });
+    expect(within(dlg).getByLabelText("Nivel de acceso")).toBeTruthy();
+  });
+
   it("al dar acceso avisa si el usuario de la base puede escribir", async () => {
     writableTables = 12;
     const user = userEvent.setup();

@@ -1010,6 +1010,7 @@ export default function Sidebar(props: Props) {
                 onOpenKeys={props.onOpenKvKeys}
                 onOpenServer={props.onOpenKvServer}
                 onOpenPubSub={props.onOpenKvPubSub}
+                onAiAccess={props.onAiAccess}
                 refreshN={props.kvRefresh}
                 readOnly={!props.kvWritable?.[profile.id]}
                 onSetReadOnly={props.onKvSetReadOnly}
