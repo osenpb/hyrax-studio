@@ -130,12 +130,23 @@ New residual risk: the content of an imported CSV/JSON is inserted as is; if it 
 - **Editing through views.** Only auto-updatable views over a single base table that show the whole primary key are editable; the change is plain `UPDATE`/`INSERT`/`DELETE` on the view with the same parameterization, typed casts and per-row concurrency check as tables, so PostgreSQL decides what is allowed (computed columns are refused).
 - **Dependency audit** (`cargo audit`, 2026-11-28): 8 notices, none in the new dependencies (`base64` was already in the tree; the MongoDB driver adds none). Five come from `russh` (RUSTSEC-2026-0492 to -0495, in the SSH client) and `crypto-bigint`, `rsa` (as before); `cookie` (RUSTSEC-2026-0594) and `url` (RUSTSEC-2026-0592, nested `blob:` URLs) come through Tauri. The `russh` ones need the SSH tunnel with a hostile server to matter; the tunnel pins the server host key, so an attacker would need to be that server. They will be fixed by updating `russh` and Tauri when patched versions are available (stage 14 review).
 
+## Update (2026-12-10): Redis through the AI access
+
+Redis was added to the MCP (`scan_keys`, `key_info`, `get_key`, `list_redis_databases`). Design: the AI never sends a command. Each tool builds fixed read commands and takes from the AI only key names, patterns and numbers, so there is no command to filter and nothing like A-13 to bypass.
+
+| ID | Severity | Finding | Status |
+|---|---|---|---|
+| A-15 | Info | The names of keys can hold a secret (`reset_token:<value>`) and a pattern such as `token:a*` would let the AI deduce one | **Mitigated.** Keys whose name looks like a secret are not listed or opened and patterns naming one are refused. A secret in a key with an innocent name is not caught (same limit as A-06) |
+| A-16 | Low | A user without `ACL WHOAMI` / `ACL DRYRUN` (Redis older than 7, or an ACL that forbids them) cannot be checked for write permissions | **By design.** It counts as writable, so in production the second confirmation is asked. The real barrier is an ACL user with `+@read` |
+
+Verified on disposable Redis 7 containers: masking in hashes, JSON strings, streams and lists; keys with embedded `\r\n` and `FLUSHALL` are plain missing names and nothing is deleted; the account check says `lector` (`+@read`) cannot write and `escritor` can; a read-only user without `INFO` still gets the default database counted. Not tested: Redis behind TLS or an SSH tunnel through the AI connection (they use the same opener as the editor).
+
 ## Update (2026-12-04): write through the AI access
 
 | ID | Severity | Finding | Status |
 |---|---|---|---|
 | A-13 | Critical | `sqlscan` read the `$$` inside an unquoted name (`x$$$`) as the start of a dollar string and hid what followed. `run_query` counted one `SELECT`, while PostgreSQL ran `COMMIT; BEGIN READ WRITE; DELETE ...` through the simple protocol. Reproduced on a disposable PostgreSQL 17: a row was deleted on a connection marked production | **Fixed.** Names are read whole (including `$` and non-ASCII characters), and the AI's text is prepared on the server first, which rejects several statements. A superuser also reads with `pg_read_all_data` |
-| A-14 | Medium | More ways around masking, reproduced on PostgreSQL 17: `jsonb_each_text(to_jsonb(t))`, columns renamed by a `UNION ALL`, `pg_stats` and conversion error messages | **Partly fixed (2026-12-10).** The AI is now refused `to_json`, `to_jsonb`, `row_to_json`, the `json(b)_each*`, `json(b)_populate*`, `json(b)_to_record*` and `hstore` families, and the catalogs `pg_stats`, `pg_statistic`, `pg_stat_statements`, `pg_stat_activity` and `pg_prepared_*`. Conversion error messages and a whole row cast to text remain (see A-06): the barrier is a database user without access to those columns |
+| A-14 | Medium | More ways around masking, reproduced on PostgreSQL 17: `jsonb_each_text(to_jsonb(t))`, columns renamed by a `UNION ALL`, `pg_stats` and conversion error messages | **Partly fixed (2026-12-10).** The AI is now refused the `json(b)_each*`, `json(b)_populate*`, `json(b)_to_record*` and `hstore` families, `to_json`, `to_jsonb` and `row_to_json` together with a key extraction (`->`, `#>`, `jsonb_path*`, `json_extract_path*`, `json(b)_array_elements`, `jsonb_object_keys`; alone they stay allowed because their output is masked), and the catalogs `pg_stats`, `pg_statistic`, `pg_stat_statements`, `pg_stat_activity` and `pg_prepared_*`. Conversion error messages and a whole row cast to text remain (see A-06): the barrier is a database user without access to those columns |
 
 The same scanner backs the editor's refusal of destructive statements on production, so that check benefits from the fix. A database account that cannot write is still the barrier that does not depend on Hyrax: with one, the attack of A-13 was refused by the server.
 

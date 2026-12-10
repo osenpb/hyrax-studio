@@ -1,6 +1,6 @@
 # Hyrax MCP: design
 
-Status: M0 (design), M1 (grants, audit and local channel in the app) and M2 for **PostgreSQL and MongoDB** (the `hyrax-mcp` executable and the tools). SQLite and Redis come later.
+Status: M0 (design), M1 (grants, audit and local channel in the app) and M2 for **PostgreSQL and MongoDB** (the `hyrax-mcp` executable and the tools) and M3 for **Redis**. SQLite comes later.
 
 ## Goal
 
@@ -53,10 +53,13 @@ All of them read. None writes, deletes or changes structure, and the executable 
 | `explain` | PostgreSQL | data | The plan, never `ANALYZE` |
 | `list_databases`, `list_collections`, `describe_collection` | MongoDB | structure | Databases, collections, indexes and statistics |
 | `find`, `count`, `aggregate` | MongoDB | data | Reads, 200 documents, 10 s; `$out`, `$merge`, `$where`, `$function` and `$accumulator` refused |
+| `list_redis_databases`, `scan_keys`, `key_info` | Redis | structure | Numbered databases with keys; one page of key names with type and TTL (`SCAN`, never `KEYS`); type, TTL, length, memory and encoding |
+| `get_key` | Redis | data | The value of one key (string, hash, list, set, sorted set, stream, JSON), in pages of at most 200 elements |
 
 How reads are enforced:
 
-- **PostgreSQL**: the AI has its own connection, opened with `default_transaction_read_only = on`. If the saved account is a **superuser** and the server is PostgreSQL 14 or later, that connection switches to `pg_read_all_data` (`SET ROLE`), so one superuser can be saved for every database and the server itself refuses the AI's writes. `SET`, `RESET` and `set_config` are not accepted from the AI. Older servers stay as superuser, which counts as writable. Each text is first **prepared** on the server, which rejects more than one statement whatever Hyrax's scanner reads. Each query is one statement that starts with `SELECT`, `WITH`, `VALUES`, `TABLE`, `SHOW` or `EXPLAIN`, runs inside `BEGIN READ ONLY` and is always rolled back. A list of functions is refused, also when the name is quoted: those that change settings, end sessions, read server files, take advisory locks, open other connections (`dblink`) or run SQL given as text (`query_to_xml`, `ts_stat`, `crosstab`). Identifiers with Unicode escapes are refused. One query runs at a time on that connection. A `WITH ... DELETE` passes the scanner and is stopped by the database itself (tested).
+- **PostgreSQL**: the AI has its own connection, opened with `default_transaction_read_only = on`. If the saved account is a **superuser** and the server is PostgreSQL 14 or later, that connection switches to `pg_read_all_data` (`SET ROLE`), so one superuser can be saved for every database and the server itself refuses the AI's writes. `SET`, `RESET` and `set_config` are not accepted from the AI. Older servers stay as superuser, which counts as writable. Each text is first **prepared** on the server, which rejects more than one statement whatever Hyrax's scanner reads. Each query is one statement that starts with `SELECT`, `WITH`, `VALUES`, `TABLE`, `SHOW` or `EXPLAIN`, runs inside `BEGIN READ ONLY` and is always rolled back. `row_to_json(t)` and `to_jsonb(t)` are allowed because their output is masked field by field, but not together with a key extraction (`->`, `#>`, `jsonb_path*`, `json_extract_path*`, `json(b)_array_elements`, `jsonb_object_keys`), and the `json(b)_each*`, `json(b)_populate*`, `json(b)_to_record*` and `hstore` families and the catalogs `pg_stats`, `pg_statistic`, `pg_stat_statements`, `pg_stat_activity` and `pg_prepared_*` are refused. A list of functions is refused, also when the name is quoted: those that change settings, end sessions, read server files, take advisory locks, open other connections (`dblink`) or run SQL given as text (`query_to_xml`, `ts_stat`, `crosstab`). Identifiers with Unicode escapes are refused. One query runs at a time on that connection. A `WITH ... DELETE` passes the scanner and is stopped by the database itself (tested).
+- **Redis**: there is **no way to send a command**. Each tool builds its own fixed commands (`SCAN`, `TYPE`, `PTTL`, `GETRANGE`, `HSCAN`, `LRANGE`…) and the only things that come from the AI are key names, patterns and numbers, so a key such as `x\r\nFLUSHALL` is just a name that does not exist (tested). The session never enables writing. Masking: a key whose **name** looks like a secret (`reset_token:…`) is not listed and cannot be opened, a pattern that names a secret is refused, hash and stream fields with a secret name and secret fields inside JSON values come back as `«oculto»`, and the hexadecimal view of strings is dropped. On production with data level, Hyrax asks `ACL DRYRUN` whether the account could run a write command of each family (Redis 7 or later); if the server cannot answer (older server, no `ACL WHOAMI` or `ACL DRYRUN` for the user) the account counts as writable and the second confirmation is asked. A read-only user needs `+@read` plus `+info` to see the key counts (without it, only the default database is counted) and `+acl|whoami` and `+acl|dryrun` for the check to give a clear answer. The real barrier is an ACL user with `+@read`.
 - **MongoDB** has no read-only mode per session. Only the read tools exist, the pipeline validator refuses the stages that write or run code, and the real barrier is a MongoDB user with the `read` role.
 - **Masking**: columns and fields whose name looks like a secret (`password`, `token`, `secret`, `hash`, `api_key`, `card_number`, `ssn`, `dni`...) come back as `«oculto»`, also inside JSON cells. Hiding the output is not enough, because `WHERE password LIKE 'a%'` would let the AI deduce the value, so **a query, filter, sort, projection or pipeline that names such a word is refused**, quoted or escaped names included; MongoDB's `$objectToArray` is refused because it turns field names into values. `SELECT *` is allowed and comes back masked. It is a safety net, not a guarantee: a secret in a column with an innocent name, or reached through `SELECT t FROM users t` (the whole row as one value), is not caught. A database user without access to those columns is the real protection.
 - The AI connection is separate from the editor's, closes on revoke or expiry, and an error opening it never reveals host, user or paths.
@@ -64,7 +67,7 @@ How reads are enforced:
 ## Where to configure it in Hyrax
 
 - The **lock button in the sidebar header** opens the AI access panel: the command that registers the server in Claude Code (with a copy button), every connection with its state (off, structure only, structure and data, time left) and buttons to give, change or revoke access, and the latest requests.
-- The **lock button on a PostgreSQL or MongoDB connection** opens the same configuration for that one connection. Redis and SQLite do not have it yet (the backend also refuses to grant them).
+- The **lock button on a PostgreSQL, MongoDB or Redis connection** opens the same configuration for that one connection. SQLite does not have it yet (the backend also refuses to grant it).
 
 ## Register it in Claude Code
 
@@ -78,7 +81,7 @@ It finds Hyrax's data folder by itself (`%APPDATA%\dev.osen.hyrax`); pass `--con
 
 ## Rules for the tools (M2 and later)
 
-- Read-only enforced by the database: PostgreSQL `BEGIN READ ONLY` in a session of its own, SQLite `query_only`, Redis read allow-list. The statement scanner is a second layer.
+- Read-only enforced by the database: PostgreSQL `BEGIN READ ONLY` in a session of its own, SQLite `query_only`; Redis has no command input at all, only fixed read commands. The statement scanner is a second layer.
 - 200 rows, 10 s and one statement per query. Columns whose names suggest a secret are masked.
 - No tool writes, deletes or changes structure, in any version.
 - After giving access to a PostgreSQL connection, Hyrax reads the catalog (it writes nothing) and warns if the connection user is a superuser, can write to tables or can create in schemas.
