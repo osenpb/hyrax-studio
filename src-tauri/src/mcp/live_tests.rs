@@ -296,7 +296,7 @@ async fn postgres_checks_hold_against_the_audit_bypasses() {
     }
 
     // El aviso de permisos: el administrador puede escribir; el usuario que escribe Hyrax, no.
-    let found = crate::commands::connection_write_access(p.clone()).await.unwrap();
+    let found = crate::commands::write_access_of(p.clone()).await.unwrap();
     assert!(found.superuser && found.writable_tables > 0, "{found:?}");
     if let Ok(path) = std::env::var("HYRAX_ROLE_SCRIPT") {
         let script = std::fs::read_to_string(path).unwrap();
@@ -306,7 +306,7 @@ async fn postgres_checks_hold_against_the_audit_bypasses() {
         limited.user = "hyrax_ai_test".into();
         limited.password = "disposable-role".into();
         limited.read_only = true;
-        let found = crate::commands::connection_write_access(limited.clone()).await.unwrap();
+        let found = crate::commands::write_access_of(limited.clone()).await.unwrap();
         assert_eq!((found.superuser, found.writable_tables, found.creatable_schemas), (false, 0, 0), "{found:?}");
         let session = crate::db::connect(&limited).await.unwrap();
         assert_eq!(value(&session, "SELECT count(*) FROM hyrax_audit.users").await.as_deref(), Some("2"));

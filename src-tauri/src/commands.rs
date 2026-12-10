@@ -93,6 +93,43 @@ pub(crate) fn load_secrets(profile: &mut ConnectionProfile) -> Result<(), String
     Ok(())
 }
 
+/// Quién recibiría las credenciales guardadas: servidor, puerto, usuario y salto SSH.
+fn credential_target(host: &str, port: u16, user: &str, ssh: &SshSettings) -> Vec<(String, u16, String)> {
+    let mut out = vec![(host.to_string(), port, user.to_string())];
+    if ssh.enabled {
+        out.push((ssh.host.clone(), ssh.port, ssh.user.clone()));
+        out.extend(ssh.jumps.iter().map(|j| (j.host.clone(), j.port, j.user.clone())));
+    }
+    out
+}
+
+fn profile_target(p: &ConnectionProfile) -> Vec<(String, u16, String)> {
+    credential_target(&p.host, p.port, &p.user, &p.ssh)
+}
+
+/// Si el formulario dejó vacío un secreto de SSH que `load_secrets` rellenaría con el guardado.
+fn ssh_secret_would_load(ssh: &SshSettings) -> bool {
+    ssh.enabled && (hop_would_load(ssh) || ssh.jumps.iter().any(hop_would_load))
+}
+
+fn hop_would_load(hop: &SshSettings) -> bool {
+    !hop.use_agent && hop.secret.is_empty() && !hop.clear_secret
+}
+
+/// Como `load_secrets`, pero para un perfil que viene del formulario (probar, permisos): si ya hay uno guardado con
+/// ese id y el destino cambió (servidor, puerto, usuario o SSH), las contraseñas guardadas no se mandan al destino
+/// nuevo y hay que escribirlas otra vez. Un perfil sin guardar no tiene nada que cargar.
+fn load_form_secrets(app: &AppHandle, profile: &mut ConnectionProfile) -> Result<(), String> {
+    if let Ok(saved) = profiles::find(&config_dir(app)?, &profile.id) {
+        if profile_target(&saved) != profile_target(profile) {
+            if profile.password.is_empty() || ssh_secret_would_load(&profile.ssh) {
+                return Err("Cambiaste el servidor, el puerto o el usuario: por seguridad la contraseña guardada no se envía al destino nuevo. Escríbela de nuevo (y la del túnel SSH, si usas uno) o guarda primero la conexión.".to_string());
+            }
+        }
+    }
+    load_secrets(profile)
+}
+
 async fn session(state: &State<'_, Sessions>, id: &str) -> Result<Arc<Session>, String> {
     let found = state.pg(id);
     if matches!(&found, Some(s) if s.client.is_closed()) {
@@ -543,9 +580,9 @@ pub async fn mongo_estimated_count(
 }
 
 #[tauri::command]
-pub async fn test_connection(profile: ConnectionProfile) -> Result<String, String> {
+pub async fn test_connection(app: AppHandle, profile: ConnectionProfile) -> Result<String, String> {
     let mut profile = profile;
-    load_secrets(&mut profile)?;
+    load_form_secrets(&app, &mut profile)?;
     if profile.engine == Engine::Mongodb {
         return mongo::test(&profile).await;
     }
@@ -562,8 +599,14 @@ pub async fn test_connection(profile: ConnectionProfile) -> Result<String, Strin
 /// Qué podría escribir el usuario de una conexión PostgreSQL que se está configurando (se avisa al marcarla como
 /// producción). Abre una conexión de solo lectura, consulta el catálogo y la cierra.
 #[tauri::command]
-pub async fn connection_write_access(profile: ConnectionProfile) -> Result<WriteAccess, String> {
+pub async fn connection_write_access(app: AppHandle, profile: ConnectionProfile) -> Result<WriteAccess, String> {
     let mut profile = profile;
+    load_form_secrets(&app, &mut profile)?;
+    write_access_of(profile).await
+}
+
+/// La comprobación en sí, con las contraseñas ya resueltas.
+pub(crate) async fn write_access_of(mut profile: ConnectionProfile) -> Result<WriteAccess, String> {
     if profile.engine != Engine::Postgres {
         return Err("Los permisos del usuario solo se comprueban en PostgreSQL.".to_string());
     }
@@ -1770,6 +1813,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn the_credential_target_covers_the_server_the_user_and_every_ssh_hop() {
+        let hop = |host: &str| SshSettings { host: host.into(), user: "u".into(), ..Default::default() };
+        let target = |host: &str, ssh: &SshSettings| credential_target(host, 5432, "me", ssh);
+        assert_ne!(target("db1", &hop("x")), target("db2", &hop("x")));
+        // Sin túnel activo, el SSH guardado no cuenta.
+        assert_eq!(target("db1", &hop("old")), target("db1", &hop("new")));
+        let on = |mut s: SshSettings| {
+            s.enabled = true;
+            s
+        };
+        assert_ne!(target("db1", &on(hop("old"))), target("db1", &on(hop("new"))));
+        let with_jump = on(SshSettings { jumps: vec![hop("j")], ..hop("old") });
+        assert_ne!(target("db1", &on(hop("old"))), target("db1", &with_jump));
+    }
+
+    #[test]
+    fn a_typed_ssh_secret_or_an_agent_does_not_need_the_saved_one() {
+        let mut ssh = SshSettings { enabled: true, ..Default::default() };
+        assert!(ssh_secret_would_load(&ssh));
+        ssh.secret = "typed".into();
+        assert!(!ssh_secret_would_load(&ssh));
+        ssh.secret.clear();
+        ssh.use_agent = true;
+        assert!(!ssh_secret_would_load(&ssh));
+        ssh.jumps = vec![SshSettings::default()];
+        assert!(ssh_secret_would_load(&ssh), "un salto sin secreto sí cargaría el guardado");
+        ssh.enabled = false;
+        assert!(!ssh_secret_would_load(&ssh));
     }
 
     #[test]

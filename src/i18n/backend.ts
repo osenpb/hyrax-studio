@@ -537,6 +537,10 @@ const RULES: [string, string][] = [
     "Only read queries are allowed (SELECT, WITH, VALUES, TABLE, SHOW or EXPLAIN).",
   ],
   ["La función {} no está permitida en las consultas de la IA.", "The function {1} is not allowed in AI queries."],
+  [
+    "Cambiaste el servidor, el puerto o el usuario: por seguridad la contraseña guardada no se envía al destino nuevo. Escríbela de nuevo (y la del túnel SSH, si usas uno) o guarda primero la conexión.",
+    "You changed the server, port or user: for safety the saved password is not sent to the new target. Type it again (and the SSH tunnel one, if you use a tunnel) or save the connection first.",
+  ],
   ["Los identificadores con escapes Unicode (prefijo U&) no están permitidos en las consultas de la IA.", "Identifiers with Unicode escapes (U& prefix) are not allowed in AI queries."],
   ["$objectToArray no está permitido en las consultas de la IA: esconde los nombres de los campos que se enmascaran.", "$objectToArray is not allowed in AI queries: it hides the names of the fields that are masked."],
   ["No se pudo abrir la conexión de la IA con esa base de datos.", "Could not open the AI connection to that database."],
