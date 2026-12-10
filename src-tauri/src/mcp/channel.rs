@@ -137,6 +137,26 @@ async fn serve_socket(ctx: Arc<Context>, token: Arc<String>, stream: TcpStream, 
     }
 }
 
+/// Escribe un archivo que solo puede leer su dueño. En Unix se crea con modo 0600 (y se corrige si ya existía con
+/// otro); en Windows basta la carpeta del usuario.
+fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    file.write_all(content.as_bytes())
+}
+
 fn random_token() -> Result<String, String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|e| format!("No se pudo crear el token: {e}"))?;
@@ -177,7 +197,7 @@ impl Gateway {
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         let token = Arc::new(random_token()?);
         std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-        std::fs::write(self.dir.join(CHANNEL_FILE), json!({ "port": port, "token": *token, "pid": std::process::id() }).to_string())
+        write_private(&self.dir.join(CHANNEL_FILE), &json!({ "port": port, "token": *token, "pid": std::process::id() }).to_string())
             .map_err(|e| format!("No se pudo escribir el archivo del canal: {e}"))?;
         let (stop, rx) = watch::channel(false);
         *self.running.lock().unwrap() = Some(Running { stop, port });
@@ -254,6 +274,22 @@ mod tests {
         let d = std::env::temp_dir().join(format!("hyrax-channel-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
+    }
+
+    #[test]
+    fn the_channel_file_is_rewritten_whole_and_private() {
+        let d = dir("private");
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("channel.json");
+        write_private(&path, "a long first content").unwrap();
+        write_private(&path, "short").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "short");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     fn line(token: &str, tool: &str) -> String {
