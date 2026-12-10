@@ -592,12 +592,9 @@ const AI_DENIED_FUNCTIONS: [&str; 27] = [
 ];
 
 /// Familias enteras que se rechazan por el comienzo del nombre.
-const AI_DENIED_PREFIXES: [&str; 33] = [
-    // Convierten una fila entera en un valor y la reparten por claves: el enmascarado, que va por el nombre de la
-    // columna, ya no reconoce el secreto (`jsonb_each_text(to_jsonb(t))`, `to_jsonb(t) ->> ('pass'||'word')`).
-    "to_json",
-    "to_jsonb",
-    "row_to_json",
+const AI_DENIED_PREFIXES: [&str; 30] = [
+    // Reparten un JSON por claves: el enmascarado, que va por el nombre de la columna, ya no reconoce el secreto
+    // (`jsonb_each_text(to_jsonb(t))`).
     "json_each",
     "jsonb_each",
     "json_populate",
@@ -631,6 +628,11 @@ const AI_DENIED_PREFIXES: [&str; 33] = [
     "pg_log_",
 ];
 
+/// `row_to_json(t)` y `to_jsonb(t)` se permiten porque su salida se enmascara campo a campo, pero si la misma consulta
+/// también saca claves del resultado (`to_jsonb(t) ->> ('pass' || 'word')`) el enmascarado ya no ve el secreto.
+const AI_JSON_BUILDERS: [&str; 3] = ["to_json", "to_jsonb", "row_to_json"];
+const AI_JSON_EXTRACTORS: [&str; 6] = ["json_extract_path", "jsonb_extract_path", "jsonb_path", "json_array_elements", "jsonb_array_elements", "jsonb_object_keys"];
+
 /// Lo que se le permite ejecutar a una IA: una sola sentencia de lectura. Segunda capa: la primera es la transacción
 /// `READ ONLY` y, detrás de todo, los permisos del usuario de la base.
 pub fn check_ai_sql(sql: &str) -> Result<(), String> {
@@ -652,6 +654,16 @@ pub fn check_ai_sql(sql: &str) -> Result<(), String> {
         .find(|w| AI_DENIED_FUNCTIONS.contains(w) || AI_DENIED_PREFIXES.iter().any(|p| w.starts_with(p)));
     if let Some(name) = denied {
         return Err(format!("La función {name} no está permitida en las consultas de la IA."));
+    }
+    let words: Vec<&str> = names.split(|c: char| !(c.is_alphanumeric() || c == '_')).collect();
+    if words.iter().any(|w| AI_JSON_BUILDERS.contains(w)) {
+        let extractor = words.iter().find(|w| AI_JSON_EXTRACTORS.iter().any(|p| w.starts_with(p)));
+        if let Some(name) = extractor {
+            return Err(format!("La función {name} no está permitida junto a to_json, to_jsonb o row_to_json en las consultas de la IA."));
+        }
+        if names.contains("->") || names.contains("#>") {
+            return Err("Los operadores -> y #> no están permitidos junto a to_json, to_jsonb o row_to_json en las consultas de la IA.".to_string());
+        }
     }
     Ok(())
 }
@@ -827,7 +839,8 @@ SELECT 2"] {
         for sql in [
             "SELECT * FROM jsonb_each_text(to_jsonb((SELECT t FROM users t LIMIT 1)))",
             "SELECT to_jsonb(t) ->> ('pass' || 'word') FROM users t",
-            "SELECT row_to_json(t) FROM users t",
+            "SELECT to_jsonb(t) #>> '{a}' FROM users t",
+            "SELECT jsonb_path_query(to_jsonb(t), '$.x') FROM users t",
             "SELECT * FROM json_each_text('{}')",
             "SELECT * FROM jsonb_populate_record(NULL::users, '{}')",
             "SELECT * FROM pg_stats WHERE tablename = 'users'",
@@ -838,7 +851,7 @@ SELECT 2"] {
         ] {
             assert!(check_ai_sql(sql).is_err(), "{sql}");
         }
-        for sql in ["SELECT json_agg(id) FROM users", "SELECT jsonb_build_object('id', id) FROM users", "SELECT count(*) FROM pg_stat_user_tables"] {
+        for sql in ["SELECT row_to_json(t) FROM users t", "SELECT to_jsonb(t) FROM users t", "SELECT payload ->> 'a' FROM events", "SELECT json_agg(id) FROM users", "SELECT jsonb_build_object('id', id) FROM users", "SELECT count(*) FROM pg_stat_user_tables"] {
             assert!(check_ai_sql(sql).is_ok(), "{sql}");
         }
     }
