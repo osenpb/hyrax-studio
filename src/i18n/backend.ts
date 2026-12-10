@@ -527,8 +527,8 @@ const RULES: [string, string][] = [
   ["No se pudo abrir el canal local: {}", "Could not open the local channel: {1}"],
   ["No se pudo escribir el archivo del canal: {}", "Could not write the channel file: {1}"],
   [
-    "Esta conexión es de un motor que todavía no admite acceso para la IA (por ahora PostgreSQL y MongoDB).",
-    "This connection uses an engine that does not support AI access yet (for now PostgreSQL and MongoDB only).",
+    "Esta conexión es de un motor que todavía no admite acceso para la IA (por ahora PostgreSQL, MongoDB y Redis).",
+    "This connection uses an engine that does not support AI access yet (for now PostgreSQL, MongoDB and Redis only).",
   ],
   ["La consulta está vacía.", "The query is empty."],
   ["Solo se admite una sentencia por consulta.", "Only one statement per query is allowed."],
@@ -537,6 +537,15 @@ const RULES: [string, string][] = [
     "Only read queries are allowed (SELECT, WITH, VALUES, TABLE, SHOW or EXPLAIN).",
   ],
   ["La función {} no está permitida en las consultas de la IA.", "The function {1} is not allowed in AI queries."],
+  [
+    "La función {} no está permitida junto a to_json, to_jsonb o row_to_json en las consultas de la IA.",
+    "The function {1} is not allowed together with to_json, to_jsonb or row_to_json in AI queries.",
+  ],
+  [
+    "Los operadores -> y #> no están permitidos junto a to_json, to_jsonb o row_to_json en las consultas de la IA.",
+    "The operators -> and #> are not allowed together with to_json, to_jsonb or row_to_json in AI queries.",
+  ],
+  ["El número de base debe estar entre 0 y {}.", "The database number must be between 0 and {1}."],
   [
     "Cambiaste el servidor, el puerto o el usuario: por seguridad la contraseña guardada no se envía al destino nuevo. Escríbela de nuevo (y la del túnel SSH, si usas uno) o guarda primero la conexión.",
     "You changed the server, port or user: for safety the saved password is not sent to the new target. Type it again (and the SSH tunnel one, if you use a tunnel) or save the connection first.",
