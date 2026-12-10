@@ -547,6 +547,10 @@ const RULES: [string, string][] = [
   ],
   ["El número de base debe estar entre 0 y {}.", "The database number must be between 0 and {1}."],
   [
+    "La cuenta no puede leer INFO: solo se cuenta la base por omisión. Pide una base con el argumento database.",
+    "The account cannot read INFO: only the default database is counted. Ask for another one with the database argument.",
+  ],
+  [
     "Cambiaste el servidor, el puerto o el usuario: por seguridad la contraseña guardada no se envía al destino nuevo. Escríbela de nuevo (y la del túnel SSH, si usas uno) o guarda primero la conexión.",
     "You changed the server, port or user: for safety the saved password is not sent to the new target. Type it again (and the SSH tunnel one, if you use a tunnel) or save the connection first.",
   ],
