@@ -2605,6 +2605,10 @@ describe("Redis", () => {
     await user.click(inSidebar().getByText("redis_demo"));
     await inSidebar().findByText("db0");
   };
+  const openServerMenu = async (user: ReturnType<typeof userEvent.setup>, item: string) => {
+    await user.click(inSidebar().getByTitle("Más acciones"));
+    await user.click(await screen.findByRole("menuitem", { name: item }));
+  };
   const openKey = async (user: ReturnType<typeof userEvent.setup>, key: string) => {
     if (!inSidebar().queryByText(key.split(":")[0])) await user.click(inSidebar().getByText("db0"));
     // Las claves con «:» cuelgan de carpetas: se abren las que hagan falta y se pulsa la hoja.
@@ -2922,7 +2926,7 @@ describe("Redis", () => {
   it("la búsqueda del panel lista los índices y consulta con la consulta como argumento", async () => {
     const user = userEvent.setup();
     await openRedis(user);
-    await user.click(inSidebar().getByTitle("Panel del servidor"));
+    await openServerMenu(user, "Panel del servidor");
     await user.click(await screen.findByRole("button", { name: "Búsqueda" }));
     expect(await screen.findByText("title (TEXT), price (NUMERIC)")).toBeTruthy();
     await user.click(within(screen.getByText("idx").closest("tr") as HTMLElement).getByRole("button", { name: "Buscar" }));
@@ -2939,7 +2943,7 @@ describe("Redis", () => {
     try {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
       await openRedis(user);
-      await user.click(inSidebar().getByTitle("Pub/Sub"));
+      await openServerMenu(user, "Pub/Sub");
       // Sin canales ni patrones no se suscribe.
       await user.click(await screen.findByRole("button", { name: /Escuchar/ }));
       expect(await screen.findByText("Indica al menos un canal o un patrón.")).toBeTruthy();
@@ -3045,7 +3049,7 @@ describe("Redis", () => {
   it("el panel del servidor muestra el resumen, los clientes (sin cerrar en solo lectura), las consultas lentas y analiza las claves", async () => {
     const user = userEvent.setup();
     await openRedis(user);
-    await user.click(inSidebar().getByTitle("Panel del servidor"));
+    await openServerMenu(user, "Panel del servidor");
     expect(await screen.findByText("Redis 7.2.4")).toBeTruthy();
     expect(screen.getByText(/90\.0%/)).toBeTruthy();
     expect(screen.getByText("1 h 1 min")).toBeTruthy();
@@ -3071,7 +3075,7 @@ describe("Redis", () => {
   it("cerrar un cliente desde el panel exige la escritura habilitada", async () => {
     const user = userEvent.setup();
     await openRedis(user);
-    await user.click(inSidebar().getByTitle("Panel del servidor"));
+    await openServerMenu(user, "Panel del servidor");
     await user.click(await screen.findByRole("button", { name: "Clientes" }));
     await screen.findByText("worker");
     await user.click(screen.getByRole("button", { name: /Solo lectura/ }));

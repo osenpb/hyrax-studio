@@ -46,7 +46,7 @@ export function Row(p: RowProps) {
   );
 }
 
-export function ActionButton(props: { title: string; icon: IconName; onClick: () => void; danger?: boolean }) {
+export function ActionButton(props: { title: string; icon: IconName; onClick: (e: React.MouseEvent) => void; danger?: boolean }) {
   return (
     <button
       className={"ghost icon-btn" + (props.danger ? " danger-hover" : "")}

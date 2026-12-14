@@ -183,6 +183,38 @@ export default function RedisNode(props: Props) {
     });
   };
 
+  const reconnect = () => {
+    if (busy) return;
+    setBusy(true);
+    void props
+      .onReconnect(id)
+      .then((ok) => (ok ? loadDatabases() : undefined))
+      .finally(() => setBusy(false));
+  };
+
+  // Lo que no cabe en la fila sin tapar el nombre de la conexión.
+  const serverMenu = (e: React.MouseEvent) => {
+    if (!connected) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        ...(props.onOpenServer
+          ? [{ key: "server", label: t("Panel del servidor"), icon: <Icon name="settings" size={13} />, onClick: () => props.onOpenServer?.(id) }]
+          : []),
+        ...(props.onOpenPubSub
+          ? [{ key: "pubsub", label: t("Pub/Sub"), icon: <Icon name="sequence" size={13} />, onClick: () => props.onOpenPubSub?.(id) }]
+          : []),
+        { key: "reload", label: t("Recargar bases de datos"), icon: <Icon name="refresh" size={13} />, onClick: () => void loadDatabases() },
+        { key: "reconnect", label: t("Reconectar (usa las credenciales guardadas)"), icon: <Icon name="plug" size={13} />, onClick: reconnect },
+        { key: "edit", label: t("Editar"), icon: <Icon name="edit" size={13} />, onClick: () => props.onEdit(profile) },
+        { key: "delete", label: t("Eliminar"), icon: <Icon name="trash" size={13} />, danger: true, onClick: () => props.onDelete(profile) },
+      ],
+    });
+  };
+
   const databaseMenu = (e: React.MouseEvent, db: number) => {
     e.preventDefault();
     e.stopPropagation();
@@ -256,33 +288,25 @@ export default function RedisNode(props: Props) {
         expanded={open}
         title={`${profile.host}:${profile.port}`}
         onClick={() => void clickServer()}
+        onContextMenu={serverMenu}
         actions={
           <>
             {connected && (
               <>
                 <ActionButton title={t("Ver claves")} icon="open" onClick={() => props.onOpenKeys(id, defaultDb, "")} />
                 <ActionButton title={t("Abrir consola")} icon="terminal" onClick={() => props.onOpenConsole(id)} />
-                {props.onOpenServer && <ActionButton title={t("Panel del servidor")} icon="settings" onClick={() => props.onOpenServer?.(id)} />}
-                {props.onOpenPubSub && <ActionButton title={t("Pub/Sub")} icon="sequence" onClick={() => props.onOpenPubSub?.(id)} />}
-                <ActionButton title={t("Recargar bases de datos")} icon="refresh" onClick={() => void loadDatabases()} />
-                <ActionButton
-                  title={t("Reconectar (usa las credenciales guardadas)")}
-                  icon="plug"
-                  onClick={() => {
-                    if (busy) return;
-                    setBusy(true);
-                    void props
-                      .onReconnect(id)
-                      .then((ok) => (ok ? loadDatabases() : undefined))
-                      .finally(() => setBusy(false));
-                  }}
-                />
                 <ActionButton title={t("Desconectar")} icon="power" onClick={() => props.onDisconnect(id)} />
               </>
             )}
             {props.onAiAccess && <ActionButton title={t("Acceso para IA")} icon="lock" onClick={() => props.onAiAccess?.(profile)} />}
-            <ActionButton title={t("Editar")} icon="edit" onClick={() => props.onEdit(profile)} />
-            <ActionButton title={t("Eliminar")} icon="trash" danger onClick={() => props.onDelete(profile)} />
+            {connected ? (
+              <ActionButton title={t("Más acciones")} icon="more" onClick={serverMenu} />
+            ) : (
+              <>
+                <ActionButton title={t("Editar")} icon="edit" onClick={() => props.onEdit(profile)} />
+                <ActionButton title={t("Eliminar")} icon="trash" danger onClick={() => props.onDelete(profile)} />
+              </>
+            )}
           </>
         }
       />

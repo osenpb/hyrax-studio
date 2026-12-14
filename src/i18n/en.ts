@@ -73,6 +73,7 @@ export const en: Record<string, string> = {
   "Atajos de teclado": "Keyboard shortcuts",
   "Nuevo editor SQL": "New SQL editor",
   "Recargar bases de datos": "Reload databases",
+  "Más acciones": "More actions",
   "Desconectar": "Disconnect",
   "Editar": "Edit",
   "Eliminar": "Delete",
