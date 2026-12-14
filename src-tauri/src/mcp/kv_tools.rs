@@ -54,12 +54,12 @@ fn sensitive_error(word: &str) -> String {
     format!("La consulta menciona «{word}», que parece un dato sensible: la IA no puede consultarlo.")
 }
 
-fn key_arg(args: &Value) -> Result<&str, String> {
+fn key_arg(args: &Value, reveal: bool) -> Result<&str, String> {
     let key = args.get("key").and_then(Value::as_str).filter(|k| !k.is_empty()).ok_or("Falta el argumento «key».")?;
     if key.len() > 4096 {
         return Err("El nombre de la clave es demasiado largo.".to_string());
     }
-    if let Some(word) = mask::mentions_sensitive_text(key) {
+    if let Some(word) = mask::mentions_sensitive_text(key).filter(|_| !reveal) {
         return Err(sensitive_error(&word));
     }
     Ok(key)
@@ -157,16 +157,35 @@ pub fn masked_value(value: KeyValue) -> Result<(Value, usize), String> {
     Ok((v, hidden))
 }
 
+/// El valor tal cual, para cuando se pidió ver los datos sensibles: solo se cortan los textos largos.
+fn plain_value(value: KeyValue) -> Result<(Value, usize), String> {
+    let mut v = serde_json::to_value(value).map_err(|e| e.to_string())?;
+    if let Some(obj) = v.as_object_mut() {
+        obj.remove("hex");
+    }
+    cut_strings(&mut v);
+    Ok((v, 0))
+}
+
+fn cut_strings(value: &mut Value) {
+    match value {
+        Value::String(text) => *text = cut(text, MAX_TEXT_CHARS).0,
+        Value::Array(items) => items.iter_mut().for_each(cut_strings),
+        Value::Object(map) => map.values_mut().for_each(cut_strings),
+        _ => {}
+    }
+}
+
 /// El nombre de una clave tal como se le muestra a la IA, o `None` si hay que ocultarlo.
-fn shown_key(key: &str) -> Option<String> {
-    if mask::is_sensitive(key) {
+fn shown_key(key: &str, reveal: bool) -> Option<String> {
+    if mask::is_sensitive(key) && !reveal {
         None
     } else {
         Some(cut(key, MAX_KEY_SHOWN).0)
     }
 }
 
-pub async fn run(session: &KvSession, tool: &str, args: &Value) -> Result<(Value, Option<u64>), String> {
+pub async fn run(session: &KvSession, tool: &str, args: &Value, reveal: bool) -> Result<(Value, Option<u64>), String> {
     let db = database(args, session.default_db)?;
     match tool {
         "list_redis_databases" => {
@@ -184,7 +203,7 @@ pub async fn run(session: &KvSession, tool: &str, args: &Value) -> Result<(Value
         }
         "scan_keys" => {
             let pattern = args.get("pattern").and_then(Value::as_str).unwrap_or("").trim();
-            if let Some(word) = mask::mentions_sensitive_text(pattern) {
+            if let Some(word) = mask::mentions_sensitive_text(pattern).filter(|_| !reveal) {
                 return Err(sensitive_error(&word));
             }
             let cursor = match args.get("cursor") {
@@ -201,7 +220,7 @@ pub async fn run(session: &KvSession, tool: &str, args: &Value) -> Result<(Value
                     skipped += 1;
                     continue;
                 }
-                match shown_key(&item.key) {
+                match shown_key(&item.key, reveal) {
                     Some(name) => keys.push(json!({ "key": name, "type": item.kind, "ttlMs": item.ttl_ms })),
                     None => hidden += 1,
                 }
@@ -211,19 +230,19 @@ pub async fn run(session: &KvSession, tool: &str, args: &Value) -> Result<(Value
             Ok((json!({ "cursor": page.cursor, "done": page.cursor == "0", "keys": keys, "hiddenKeys": hidden, "skippedNonText": skipped }), Some(n)))
         }
         "key_info" => {
-            let key = key_arg(args)?;
+            let key = key_arg(args, reveal)?;
             let info = browse::key_info(session, db, key).await?;
             Ok((json!({ "key": info.key, "type": info.kind, "ttlMs": info.ttl_ms, "length": info.length, "memoryBytes": info.memory, "encoding": info.encoding }), Some(1)))
         }
         "get_key" => {
-            let key = key_arg(args)?;
+            let key = key_arg(args, reveal)?;
             let position = match args.get("position") {
                 None | Some(Value::Null) => "0".to_string(),
                 Some(Value::String(s)) => s.clone(),
                 Some(other) => other.to_string(),
             };
             let value = browse::value(session, db, key, &position, page_size(args)).await?;
-            let (mut shown, hidden) = masked_value(value)?;
+            let (mut shown, hidden) = if reveal { plain_value(value)? } else { masked_value(value)? };
             if let Some(obj) = shown.as_object_mut() {
                 obj.insert("maskedFields".to_string(), json!(hidden));
             }
@@ -308,12 +327,12 @@ mod tests {
 
     #[test]
     fn keys_named_like_secrets_are_hidden_and_cannot_be_asked_for() {
-        assert_eq!(shown_key("user:1").as_deref(), Some("user:1"));
-        assert_eq!(shown_key("reset_token:abc123"), None);
-        assert_eq!(shown_key(&"k".repeat(900)).unwrap().chars().count(), MAX_KEY_SHOWN + 1);
-        assert!(key_arg(&json!({ "key": "session:token:9" })).is_err());
-        assert!(key_arg(&json!({ "key": "user:1" })).is_ok());
-        assert!(key_arg(&json!({ "key": "" })).is_err() && key_arg(&json!({})).is_err());
+        assert_eq!(shown_key("user:1", false).as_deref(), Some("user:1"));
+        assert_eq!(shown_key("reset_token:abc123", false), None);
+        assert_eq!(shown_key(&"k".repeat(900), false).unwrap().chars().count(), MAX_KEY_SHOWN + 1);
+        assert!(key_arg(&json!({ "key": "session:token:9" }), false).is_err());
+        assert!(key_arg(&json!({ "key": "user:1" }), false).is_ok());
+        assert!(key_arg(&json!({ "key": "" }), false).is_err() && key_arg(&json!({}), false).is_err());
     }
 
     #[test]

@@ -60,14 +60,16 @@ Hyrax:").next().unwrap_or(&message).trim();
     cleaned.chars().take(500).collect()
 }
 
-/// Acepta la petición si hay acceso activo con el nivel pedido y el motor correcto. Devuelve el id y el alias.
-fn admit(ctx: &Context, args: &Value, needs: Level, engine: Engine) -> Result<(String, String), Done> {
+/// Acepta la petición si hay acceso activo con el nivel pedido y el motor correcto. Devuelve el id, el alias y si los
+/// datos sensibles salen sin ocultar: la marca de producción se vuelve a mirar en cada petición.
+fn admit(ctx: &Context, args: &Value, needs: Level, engine: Engine) -> Result<(String, String, bool), Done> {
     let alias = text_arg(args, "connection").map_err(|e| Done::fail("-", None, e))?.to_string();
     let (id, grant) = ctx.grants.admit(&alias, needs).map_err(|e| Done::fail(&alias, None, e))?;
     if grant.engine != engine {
         return Err(Done::fail(&alias, None, "Esa herramienta no es para el motor de esa conexión."));
     }
-    Ok((id, alias))
+    let reveal = grant.reveal && !grant.production && !ctx.backends.is_production(&id);
+    Ok((id, alias, reveal))
 }
 
 pub fn is_tool(tool: &str) -> bool {
@@ -91,7 +93,7 @@ pub async fn run(ctx: &Context, tool: &str, args: &Value) -> Done {
 
 async fn postgres(ctx: &Context, tool: &str, args: &Value) -> Done {
     let needs = if matches!(tool, "run_query" | "explain") { Level::Data } else { Level::Structure };
-    let (id, alias) = match admit(ctx, args, needs, Engine::Postgres) {
+    let (id, alias, reveal) = match admit(ctx, args, needs, Engine::Postgres) {
         Ok(ok) => ok,
         Err(done) => return done,
     };
@@ -102,11 +104,11 @@ async fn postgres(ctx: &Context, tool: &str, args: &Value) -> Done {
         None => None,
     };
     let audit_query = sql.clone();
-    let outcome = postgres_call(ctx, &id, tool, args, sql).await;
+    let outcome = postgres_call(ctx, &id, tool, args, sql, reveal).await;
     Done { connection: alias, query: audit_query, result: outcome.map_err(clip) }
 }
 
-async fn postgres_call(ctx: &Context, id: &str, tool: &str, args: &Value, sql: Option<String>) -> Result<(Value, Option<u64>), String> {
+async fn postgres_call(ctx: &Context, id: &str, tool: &str, args: &Value, sql: Option<String>, reveal: bool) -> Result<(Value, Option<u64>), String> {
     let session = ctx.backends.pg(id).await?;
     let engine: &dyn RelationalEngine = session.as_ref();
     match tool {
@@ -127,7 +129,7 @@ async fn postgres_call(ctx: &Context, id: &str, tool: &str, args: &Value, sql: O
             let mut value = serde_json::to_value(structure).map_err(|e| e.to_string())?;
             if let Some(columns) = value.get_mut("columns").and_then(Value::as_array_mut) {
                 for column in columns {
-                    let masked = column.get("name").and_then(Value::as_str).is_some_and(mask::is_sensitive);
+                    let masked = column.get("name").and_then(Value::as_str).is_some_and(mask::is_sensitive) && !reveal;
                     if let Some(obj) = column.as_object_mut() {
                         obj.insert("masked".to_string(), Value::Bool(masked));
                     }
@@ -137,7 +139,7 @@ async fn postgres_call(ctx: &Context, id: &str, tool: &str, args: &Value, sql: O
         }
         "run_query" | "explain" => {
             let sql = sql.unwrap_or_default();
-            if let Some(word) = mask::mentions_sensitive(&sql) {
+            if let Some(word) = mask::mentions_sensitive(&sql).filter(|_| !reveal) {
                 return Err(format!("La consulta menciona «{word}», que parece un dato sensible: la IA no puede consultarlo."));
             }
             let explain = tool == "explain";
@@ -156,7 +158,7 @@ async fn postgres_call(ctx: &Context, id: &str, tool: &str, args: &Value, sql: O
             };
             let mut sets = db::run_ai_query(&session, &text, MAX_ROWS, QUERY_TIMEOUT_MS).await?;
             let mut set = if sets.is_empty() { Default::default() } else { sets.remove(0) };
-            let masked = mask::mask_result(&mut set);
+            let masked = if reveal { mask::cut_cells(&mut set) } else { mask::mask_result(&mut set) };
             let cut = mask::fit_rows(&mut set.rows, ANSWER_BUDGET);
             let n = set.rows.len() as u64;
             Ok((
@@ -172,14 +174,14 @@ async fn postgres_call(ctx: &Context, id: &str, tool: &str, args: &Value, sql: O
 
 async fn redis(ctx: &Context, tool: &str, args: &Value) -> Done {
     let needs = if tool == "get_key" { Level::Data } else { Level::Structure };
-    let (id, alias) = match admit(ctx, args, needs, Engine::Redis) {
+    let (id, alias, reveal) = match admit(ctx, args, needs, Engine::Redis) {
         Ok(ok) => ok,
         Err(done) => return done,
     };
     let audit_query = super::kv_tools::audit_text(tool, args);
     let outcome = async {
         let session = ctx.backends.redis(&id).await?;
-        super::kv_tools::run(&session, tool, args).await
+        super::kv_tools::run(&session, tool, args, reveal).await
     }
     .await;
     Done { connection: alias, query: audit_query, result: outcome.map_err(clip) }
@@ -191,13 +193,13 @@ fn mongo_limit(args: &Value) -> i64 {
     args.get("limit").and_then(Value::as_i64).unwrap_or(MAX_DOCS_DEFAULT).clamp(1, query::MAX_LIMIT)
 }
 
-fn page_value(page: browse::FindPage) -> (Value, Option<u64>) {
+fn page_value(page: browse::FindPage, reveal: bool) -> (Value, Option<u64>) {
     let mut masked = 0usize;
     let mut docs: Vec<Value> = page
         .documents
         .iter()
         .map(|text| {
-            let (value, count) = mask::masked_document(text);
+            let (value, count) = if reveal { (mask::plain_document(text), 0) } else { mask::masked_document(text) };
             masked += count;
             value
         })
@@ -213,7 +215,7 @@ fn page_value(page: browse::FindPage) -> (Value, Option<u64>) {
 
 async fn mongo(ctx: &Context, tool: &str, args: &Value) -> Done {
     let needs = if matches!(tool, "find" | "count" | "aggregate") { Level::Data } else { Level::Structure };
-    let (id, alias) = match admit(ctx, args, needs, Engine::Mongodb) {
+    let (id, alias, reveal) = match admit(ctx, args, needs, Engine::Mongodb) {
         Ok(ok) => ok,
         Err(done) => return done,
     };
@@ -223,20 +225,20 @@ async fn mongo(ctx: &Context, tool: &str, args: &Value) -> Done {
         "aggregate" => Some(doc_text(args, "pipeline")).filter(|s| !s.is_empty()),
         _ => None,
     };
-    let outcome = mongo_call(ctx, &id, tool, args).await;
+    let outcome = mongo_call(ctx, &id, tool, args, reveal).await;
     Done { connection: alias, query: audit_query, result: outcome.map_err(clip) }
 }
 
-async fn mongo_call(ctx: &Context, id: &str, tool: &str, args: &Value) -> Result<(Value, Option<u64>), String> {
+async fn mongo_call(ctx: &Context, id: &str, tool: &str, args: &Value, reveal: bool) -> Result<(Value, Option<u64>), String> {
     let timeout = Duration::from_millis(QUERY_TIMEOUT_MS);
     // Antes de abrir nada: lo que mencione un campo sensible se rechaza (ocultar la salida no impide deducirlo).
     for name in ["filter", "sort", "projection", "pipeline"] {
-        if let Some(word) = mask::mentions_sensitive_text(&doc_text(args, name)) {
+        if let Some(word) = mask::mentions_sensitive_text(&doc_text(args, name)).filter(|_| !reveal) {
             return Err(format!("La consulta menciona «{word}», que parece un dato sensible: la IA no puede consultarlo."));
         }
     }
     for name in ["projection", "pipeline", "filter"] {
-        if mask::reshapes_field_names(&doc_text(args, name)) {
+        if !reveal && mask::reshapes_field_names(&doc_text(args, name)) {
             return Err("$objectToArray no está permitido en las consultas de la IA: esconde los nombres de los campos que se enmascaran.".to_string());
         }
     }
@@ -269,7 +271,7 @@ async fn mongo_call(ctx: &Context, id: &str, tool: &str, args: &Value) -> Result
                 limit: mongo_limit(args),
                 timeout,
             };
-            Ok(page_value(browse::find(client, database, collection, params).await?))
+            Ok(page_value(browse::find(client, database, collection, params).await?, reveal))
         }
         "count" => {
             let (database, collection) = (text_arg(args, "database")?, text_arg(args, "collection")?);
@@ -280,7 +282,7 @@ async fn mongo_call(ctx: &Context, id: &str, tool: &str, args: &Value) -> Result
         "aggregate" => {
             let (database, collection) = (text_arg(args, "database")?, text_arg(args, "collection")?);
             let pipeline = query::parse_pipeline(&doc_text(args, "pipeline"))?;
-            Ok(page_value(browse::aggregate(client, database, collection, pipeline, mongo_limit(args), timeout).await?))
+            Ok(page_value(browse::aggregate(client, database, collection, pipeline, mongo_limit(args), timeout).await?, reveal))
         }
         _ => Err("Herramienta desconocida.".to_string()),
     }

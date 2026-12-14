@@ -154,6 +154,8 @@ export interface AiGrant {
   engine: Engine;
   production: boolean;
   level: AiLevel;
+  /** Los datos sensibles salen sin ocultar (nunca en producción). */
+  sensitive?: boolean;
   secondsLeft: number;
 }
 
@@ -900,8 +902,8 @@ export const api = {
   ) => invoke<string>("mongo_update_many", { id, database, collection, filter, update, expected, confirm, confirmAll }),
   mongoDropCollection: (id: string, database: string, collection: string, confirm: string, confirmDatabase: string) =>
     invoke<string>("mongo_drop_collection", { id, database, collection, confirm, confirmDatabase }),
-  mcpGrant: (id: string, level: AiLevel, minutes: number, alias: string | null, confirm: string | null, acceptWrites = false) =>
-    invoke<AiGrant>("mcp_grant", { id, level, minutes, alias, confirm, ...(acceptWrites && { acceptWrites }) }),
+  mcpGrant: (id: string, level: AiLevel, minutes: number, alias: string | null, confirm: string | null, acceptWrites = false, showSensitive = false) =>
+    invoke<AiGrant>("mcp_grant", { id, level, minutes, alias, confirm, ...(acceptWrites && { acceptWrites }), ...(showSensitive && { showSensitive }) }),
   mcpNeedsConsent: (id: string, level: AiLevel) => invoke<boolean>("mcp_needs_consent", { id, level }),
   mcpInfo: () => invoke<{ path: string; exists: boolean }>("mcp_info"),
   mcpRevoke: (id: string) => invoke<boolean>("mcp_revoke", { id }),

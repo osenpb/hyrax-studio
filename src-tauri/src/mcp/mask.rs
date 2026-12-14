@@ -39,6 +39,16 @@ pub fn mask_result(set: &mut ResultSet) -> Vec<String> {
     hidden.into_iter().map(|i| set.columns[i].clone()).collect()
 }
 
+/// Para cuando se pidió ver los datos sensibles: solo se cortan las celdas largas. No oculta ninguna columna.
+pub fn cut_cells(set: &mut ResultSet) -> Vec<String> {
+    for text in set.rows.iter_mut().flatten().flatten() {
+        if text.chars().count() > MAX_CELL_CHARS {
+            *text = text.chars().take(MAX_CELL_CHARS).collect::<String>() + "…";
+        }
+    }
+    Vec::new()
+}
+
 /// Oculta, en cualquier nivel de un documento JSON, los campos cuyo nombre es sensible. Devuelve cuántos ocultó.
 pub fn mask_json(value: &mut Value) -> usize {
     match value {
@@ -124,6 +134,11 @@ pub fn masked_document(text: &str) -> (Value, usize) {
     let mut value: Value = serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.chars().take(MAX_CELL_CHARS).collect()));
     let count = mask_json(&mut value);
     (value, count)
+}
+
+/// Un documento tal cual, para cuando se pidió ver los datos sensibles.
+pub fn plain_document(text: &str) -> Value {
+    serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.chars().take(MAX_CELL_CHARS).collect()))
 }
 
 /// Quita filas del final hasta que el JSON de las filas cabe en `max_bytes`. Devuelve si quitó alguna.

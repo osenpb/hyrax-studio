@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager, State};
 use super::audit::Entry;
 use super::channel::Gateway;
 use super::consent;
-use super::grants::{GrantInfo, Level};
+use super::grants::{GrantInfo, Level, NO_REVEAL_IN_PRODUCTION};
 use super::privileges::{self, WriteAccess};
 use crate::models::{ConnectionProfile, Engine};
 use crate::profiles;
@@ -23,6 +23,7 @@ pub async fn mcp_grant(
     alias: Option<String>,
     confirm: Option<String>,
     accept_writes: Option<bool>,
+    show_sensitive: Option<bool>,
 ) -> Result<GrantInfo, String> {
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
     let profile = profiles::find(&dir, &id)?;
@@ -36,11 +37,19 @@ pub async fn mcp_grant(
     if accept_writes != Some(true) && named && needs_write_consent(&gateway, &dir, &profile, level).await? {
         return Err("Esta cuenta puede escribir en producción: para dar acceso a los datos a la IA hay que confirmarlo.".to_string());
     }
+    let reveal = show_sensitive == Some(true) && level == Level::Data;
+    // Se rechaza antes de dar el acceso: no queda uno a medias.
+    if reveal && profile.production {
+        return Err(NO_REVEAL_IN_PRODUCTION.to_string());
+    }
     // En producción se escribe el nombre de la conexión, igual para todos los motores.
-    let info = gateway
+    let mut info = gateway
         .ctx
         .grants
         .grant(&id, &alias, profile.engine, profile.production, level, minutes, confirm.as_deref(), &profile.name)?;
+    if reveal {
+        info = gateway.ctx.grants.reveal(&id)?;
+    }
     let gateway: Arc<Gateway> = gateway.inner().clone();
     if let Err(e) = gateway.ensure_started().await {
         gateway.revoke(&id);

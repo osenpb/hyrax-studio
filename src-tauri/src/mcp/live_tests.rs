@@ -88,6 +88,27 @@ async fn postgres_tools_read_but_can_never_change_anything() {
     assert!(!text.contains("secretsecret") && !text.contains("othersecret") && !text.contains("\"k1\""), "{text}");
     assert!(text.contains("«oculto»") && text.contains("ana@x.com") && text.contains("pro"), "{text}");
     assert_eq!(ok(&star)["maskedColumns"], json!(["password_hash"]));
+
+    // Con los datos sensibles a la vista se leen y se pueden nombrar; escribir sigue siendo imposible.
+    ctx.grants.reveal("p1").unwrap();
+    let shown = call(&ctx, "run_query", json!({ "connection": "erp", "sql": "SELECT password_hash, extra FROM hyrax_mcp.users WHERE password_hash LIKE '$2b$%' ORDER BY id" })).await;
+    let text = ok(&shown).to_string();
+    assert!(text.contains("secretsecret") && text.contains("k1") && !text.contains("«oculto»"), "{text}");
+    error(&call(&ctx, "run_query", json!({ "connection": "erp", "sql": "UPDATE hyrax_mcp.users SET password_hash = 'x'" })).await);
+    // Si la conexión pasa a producción, se vuelve a ocultar aunque el acceso siga activo.
+    write_profiles(
+        &dir,
+        json!([{ "id": "p1", "name": "Mi ERP", "host": p.host, "port": p.port, "database": p.database, "user": p.user, "password": p.password,
+                 "sslMode": "disable", "readOnly": false, "production": true, "engine": "postgres" }]),
+    );
+    let hidden = call(&ctx, "run_query", json!({ "connection": "erp", "sql": "SELECT * FROM hyrax_mcp.users ORDER BY id" })).await;
+    assert!(!ok(&hidden).to_string().contains("secretsecret"));
+    write_profiles(
+        &dir,
+        json!([{ "id": "p1", "name": "Mi ERP", "host": p.host, "port": p.port, "database": p.database, "user": p.user, "password": p.password,
+                 "sslMode": "disable", "readOnly": false, "production": false, "engine": "postgres" }]),
+    );
+    ctx.grants.grant("p1", "erp", Engine::Postgres, false, Level::Data, 30, None, "Mi ERP").unwrap();
     let as_json = call(&ctx, "run_query", json!({ "connection": "erp", "sql": "SELECT row_to_json(u) FROM hyrax_mcp.users u WHERE id = 1" })).await;
     assert!(!ok(&as_json).to_string().contains("secretsecret"), "{as_json}");
 
@@ -427,6 +448,20 @@ async fn mongo_tools_read_but_can_never_change_anything() {
     .await;
     assert!(ok(&grouped).to_string().contains("150"), "{grouped}");
 
+    // En producción no hay forma de ver lo sensible; fuera de ella, solo si se pide.
+    assert!(ctx.grants.reveal("m1").is_err());
+    let profile_as = |production: bool| {
+        json!([{ "id": "m1", "name": "Mi Mongo", "host": host, "port": port, "database": "hyrax_mcp", "user": "", "password": "",
+                 "sslMode": "disable", "readOnly": true, "production": production, "engine": "mongodb" }])
+    };
+    write_profiles(&dir, profile_as(false));
+    ctx.grants.grant("m1", "mongo", Engine::Mongodb, false, Level::Data, 30, None, "Mi Mongo").unwrap();
+    ctx.grants.reveal("m1").unwrap();
+    let shown = call(&ctx, "find", json!({ "connection": "mongo", "database": "hyrax_mcp", "collection": "users", "filter": { "password": { "$exists": true } }, "limit": 2 })).await;
+    assert!(ok(&shown).to_string().contains("tok-secret") && ok(&shown)["maskedFields"] == 0, "{shown}");
+    write_profiles(&dir, profile_as(true));
+    ctx.grants.grant("m1", "mongo", Engine::Mongodb, true, Level::Data, 30, Some("Mi Mongo"), "Mi Mongo").unwrap();
+
     // Lo sensible no se consulta por su nombre, ni se deduce con un filtro.
     for args in [
         json!({ "filter": { "password": { "$regex": "^p" } } }),
@@ -680,6 +715,15 @@ async fn redis_tools_read_mask_and_can_never_change_anything() {
         cursor = page["cursor"].as_str().unwrap().to_string();
     }
     assert!(names.contains(&"hyrax-mcp:plain".to_string()) && names.contains(&"hyrax-mcp:user:1".to_string()), "{names:?}");
+
+    // Con los datos sensibles a la vista se abren esas claves y sus campos; después se vuelve a ocultar.
+    ctx.grants.reveal("r1").unwrap();
+    let key = call(&ctx, "get_key", args(json!({ "key": "hyrax-mcp:reset_token:abc123" }))).await;
+    assert_eq!(ok(&key)["text"], "SECRET-VALUE", "{key}");
+    let user = call(&ctx, "get_key", args(json!({ "key": "hyrax-mcp:user:1" }))).await;
+    assert!(ok(&user).to_string().contains("HASH-SECRET") && ok(&user)["maskedFields"] == 0, "{user}");
+    ctx.grants.grant("r1", "cache", Engine::Redis, false, Level::Data, 30, None, "r1").unwrap();
+    error(&call(&ctx, "get_key", args(json!({ "key": "hyrax-mcp:reset_token:abc123" }))).await);
     assert!(!names.iter().any(|n| n.contains("reset_token")) && hidden == 1, "{names:?} ocultas: {hidden}");
 
     // Un patrón o una clave con nombre de secreto se rechazan.

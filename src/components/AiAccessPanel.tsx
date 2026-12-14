@@ -96,7 +96,7 @@ export default function AiAccessPanel({ profiles, onConfigure, onClose }: Props)
                 cells: [
                   p.name + (p.production ? " · PROD" : ""),
                   ENGINE[p.engine] ?? p.engine,
-                  !supported ? t("No disponible aún") : grant ? (grant.level === "data" ? t("Estructura y datos") : t("Solo estructura")) : t("Apagado"),
+                  !supported ? t("No disponible aún") : grant ? (grant.sensitive ? t("Datos sensibles visibles") : grant.level === "data" ? t("Estructura y datos") : t("Solo estructura")) : t("Apagado"),
                   grant ? formatDuration(grant.secondsLeft * 1000) : "—",
                 ],
                 actions: supported ? (

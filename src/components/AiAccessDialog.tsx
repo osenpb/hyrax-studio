@@ -30,6 +30,8 @@ export default function AiAccessDialog({ profile, session, onClose }: Props) {
   const [alias, setAlias] = useState(profile.name);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
+  // Apagado cada vez que se abre el diálogo y después de dar un acceso.
+  const [sensitive, setSensitive] = useState(false);
   // En producción, si la cuenta puede escribir hay que confirmarlo antes de dar acceso a los datos. El backend
   // recuerda la confirmación y solo la vuelve a pedir si cambia la cuenta o adónde se conecta.
   const [risky, setRisky] = useState(false);
@@ -93,7 +95,9 @@ export default function AiAccessDialog({ profile, session, onClose }: Props) {
         setRisky(true);
         return;
       }
-      await api.mcpGrant(profile.id, level, minutes, alias.trim() || null, profile.production ? typed : null, asks && accepted);
+      const show = sensitive && level === "data" && !profile.production;
+      await api.mcpGrant(profile.id, level, minutes, alias.trim() || null, profile.production ? typed : null, asks && accepted, show);
+      setSensitive(false);
       setRisky(false);
       setAccepted(false);
     });
@@ -150,6 +154,21 @@ export default function AiAccessDialog({ profile, session, onClose }: Props) {
               <span>{t("Alias que verá la IA")}</span>
               <input aria-label={t("Alias para la IA")} value={alias} autoComplete="off" spellCheck={false} onChange={(e) => setAlias(e.target.value)} />
             </label>
+            {level === "data" && (
+              <>
+                <label className="check">
+                  <input type="checkbox" checked={sensitive && !profile.production} disabled={profile.production} onChange={(e) => setSensitive(e.target.checked)} />
+                  <span>{t("Mostrar datos sensibles (contraseñas, tokens, DNI…)")}</span>
+                </label>
+                {profile.production && <div className="muted">{t("En producción no se pueden mostrar: salen siempre como «oculto».")}</div>}
+                {sensitive && !profile.production && (
+                  <div className="alert alert-error" role="alert">
+                    <Icon name="alert" size={15} />
+                    <span>{t("La IA verá esos datos sin ocultar y llegarán al proveedor del modelo. No se pueden recuperar.")}</span>
+                  </div>
+                )}
+              </>
+            )}
             {profile.production && (
               <label>
                 <span>
@@ -185,6 +204,7 @@ export default function AiAccessDialog({ profile, session, onClose }: Props) {
             <span>
               {t("Acceso activo")}: <strong>{grant.alias}</strong> · {grant.level === "data" ? t("Estructura y lectura de datos") : t("Solo estructura (tablas y columnas)")} ·{" "}
               {t("Le quedan {time}", { time: formatDuration(grant.secondsLeft * 1000) })}
+              {grant.sensitive && <strong> · {t("Datos sensibles visibles")}</strong>}
             </span>
           </div>
         )}

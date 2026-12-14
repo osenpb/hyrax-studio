@@ -13,6 +13,7 @@ pub const DURATIONS_MIN: [u64; 3] = [30, 60, 240];
 /// Consultas por minuto y por conexión.
 pub const MAX_PER_MINUTE: usize = 30;
 const MAX_ALIAS: usize = 40;
+pub const NO_REVEAL_IN_PRODUCTION: &str = "En producción no se pueden mostrar datos sensibles a la IA.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -29,6 +30,8 @@ pub struct Grant {
     pub alias: String,
     pub engine: Engine,
     pub production: bool,
+    /// Los datos con nombre sensible salen sin ocultar. Apagado al dar acceso y nunca en producción.
+    pub reveal: bool,
     pub expires: Instant,
     hits: VecDeque<Instant>,
 }
@@ -42,6 +45,7 @@ pub struct GrantInfo {
     pub engine: Engine,
     pub production: bool,
     pub level: Level,
+    pub sensitive: bool,
     pub seconds_left: u64,
 }
 
@@ -116,7 +120,7 @@ impl Grants {
             return Err("Ya hay otra conexión con acceso que usa ese alias. Elige otro.".to_string());
         }
         // Volver a dar acceso reemplaza el anterior y reinicia la cuenta de consultas.
-        let grant = Grant { level, alias, engine, production, expires: now + Duration::from_secs(minutes * 60), hits: VecDeque::new() };
+        let grant = Grant { level, alias, engine, production, reveal: false, expires: now + Duration::from_secs(minutes * 60), hits: VecDeque::new() };
         let info = Self::info(id, &grant, now);
         map.insert(id.to_string(), grant);
         Ok(info)
@@ -136,6 +140,22 @@ impl Grants {
         self.grant_at(Instant::now(), id, alias, engine, production, level, minutes, confirm, expected)
     }
 
+    /// Deja ver los datos sensibles en un acceso ya dado. Solo con acceso a los datos y fuera de producción.
+    pub fn reveal(&self, id: &str) -> Result<GrantInfo, String> {
+        let now = Instant::now();
+        let mut map = self.map.lock().unwrap();
+        Self::purge(&mut map, now);
+        let grant = map.get_mut(id).ok_or("Esa conexión no tiene acceso para la IA activo.")?;
+        if grant.production {
+            return Err(NO_REVEAL_IN_PRODUCTION.to_string());
+        }
+        if grant.level != Level::Data {
+            return Err("Para mostrar datos sensibles hace falta acceso a los datos.".to_string());
+        }
+        grant.reveal = true;
+        Ok(Self::info(id, grant, now))
+    }
+
     pub fn revoke(&self, id: &str) -> bool {
         self.map.lock().unwrap().remove(id).is_some()
     }
@@ -147,6 +167,7 @@ impl Grants {
             engine: g.engine,
             production: g.production,
             level: g.level,
+            sensitive: g.reveal,
             seconds_left: g.expires.saturating_duration_since(now).as_secs(),
         }
     }
@@ -251,6 +272,20 @@ mod tests {
         assert!(g.revoke("a"));
         assert!(!g.revoke("a"));
         assert!(g.admit_at(now, "erp", Level::Data).is_err());
+    }
+
+    #[test]
+    fn sensitive_data_is_hidden_unless_asked_and_never_in_production() {
+        let (g, now) = (Grants::default(), Instant::now());
+        assert!(!give(&g, now, "a", "dev", false, Level::Data, 30, None).unwrap().sensitive);
+        assert!(g.reveal("a").unwrap().sensitive);
+        assert!(!give(&g, now, "a", "dev", false, Level::Data, 30, None).unwrap().sensitive, "volver a dar acceso lo apaga");
+        give(&g, now, "s", "solo", false, Level::Structure, 30, None).unwrap();
+        assert!(g.reveal("s").is_err());
+        give(&g, now, "p", "prod", true, Level::Data, 30, Some("erp prod")).unwrap();
+        assert_eq!(g.reveal("p").unwrap_err(), NO_REVEAL_IN_PRODUCTION);
+        assert!(g.list().iter().all(|i| !i.sensitive));
+        assert!(g.reveal("nadie").is_err());
     }
 
     #[test]

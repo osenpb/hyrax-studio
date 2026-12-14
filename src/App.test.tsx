@@ -2322,6 +2322,20 @@ describe("menú contextual y eliminar", () => {
     expect(within(dlg).getByLabelText("Nivel de acceso")).toBeTruthy();
   });
 
+  it("los datos sensibles se ocultan salvo que se marque el interruptor", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await inSidebar().findByText("dev_erp");
+    await user.click(inSidebar().getAllByTitle("Acceso para IA")[1]);
+    const dlg = await screen.findByRole("dialog", { name: "Acceso para IA" });
+    const box = within(dlg).getByRole("checkbox", { name: /Mostrar datos sensibles/ }) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    await user.click(box);
+    expect(within(dlg).getByRole("alert").textContent).toContain("proveedor del modelo");
+    await user.click(within(dlg).getByRole("button", { name: "Dar acceso" }));
+    await waitFor(() => expect(calls.find((c) => c.cmd === "mcp_grant")?.args.showSensitive).toBe(true));
+  });
+
   it("al dar acceso avisa si el usuario de la base puede escribir", async () => {
     writableTables = 12;
     const user = userEvent.setup();

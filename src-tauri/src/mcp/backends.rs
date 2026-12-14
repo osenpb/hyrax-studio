@@ -33,6 +33,11 @@ impl Backends {
         Backends { dir, pg: Mutex::new(HashMap::new()), mongo: Mutex::new(HashMap::new()), redis: Mutex::new(HashMap::new()) }
     }
 
+    /// ¿Está marcada ahora como producción? Si no se puede saber, cuenta como que sí.
+    pub fn is_production(&self, id: &str) -> bool {
+        profiles::find(&self.dir, id).map_or(true, |p| p.production)
+    }
+
     fn profile(&self, id: &str, engine: Engine) -> Result<crate::models::ConnectionProfile, String> {
         let mut profile = profiles::find(&self.dir, id).map_err(|_| OPEN_FAILED.to_string())?;
         if profile.engine != engine {

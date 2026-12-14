@@ -579,6 +579,8 @@ const RULES: [string, string][] = [
   ],
   ["Ya hay otra conexión con acceso que usa ese alias. Elige otro.", "Another connection with access already uses that alias. Pick another."],
   ["Esa conexión no tiene acceso para la IA activo.", "That connection has no active AI access."],
+  ["En producción no se pueden mostrar datos sensibles a la IA.", "Sensitive data cannot be shown to the AI in production."],
+  ["Para mostrar datos sensibles hace falta acceso a los datos.", "Showing sensitive data requires access to the data."],
   [
     "Esta cuenta puede escribir en producción: para dar acceso a los datos a la IA hay que confirmarlo.",
     "This account can write in production: giving the AI access to the data has to be confirmed.",
