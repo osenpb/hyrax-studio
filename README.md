@@ -12,6 +12,23 @@
 
 > **Status: early version (0.1).** It is in use against production databases on Windows. Linux and macOS have not been tested and there is no signed installer yet. Read [Current limitations](#current-limitations) before relying on it.
 
+## Preview
+
+<p align="center">
+  <img src="docs/screenshots/sql-editor.png" alt="SQL editor with its results on a read-only connection" width="900" />
+</p>
+
+| ER diagram of a schema | Redis key |
+| --- | --- |
+| ![ER diagram with five related tables](docs/screenshots/er-diagram.png) | ![Sorted set opened from the key browser](docs/screenshots/redis-key.png) |
+
+<p align="center">
+  <img src="docs/screenshots/ai-access.png" alt="Dialog that gives an AI assistant temporary read-only access to a connection" width="700" /><br />
+  <em>Read-only AI access: you choose the connection, the level and for how long.</em>
+</p>
+
+<sub>Screenshots taken with invented data.</sub>
+
 ## Why Hyrax Studio
 
 DataGrip and DBeaver do a lot, sometimes too much, and they are heavy. Hyrax Studio aims at what you use every day (browsing the schema, querying, reviewing and fixing data) with a small binary, instant startup and low memory use. And with one design rule: **a wrong click should not cost you a table**. That is why it starts read-only, asks for confirmation before writing and shows the exact SQL before applying any change.
