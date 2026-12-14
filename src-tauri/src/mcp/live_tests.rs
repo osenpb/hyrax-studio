@@ -566,7 +566,7 @@ async fn the_real_stdio_server_reaches_postgres_through_the_real_channel() {
     .unwrap();
 
     assert_eq!(answers[0]["result"]["serverInfo"]["name"], "hyrax-mcp");
-    assert_eq!(answers[1]["result"]["tools"].as_array().unwrap().len(), 12);
+    assert_eq!(answers[1]["result"]["tools"].as_array().unwrap().len(), 16);
     let listed = answers[2]["result"]["content"][0]["text"].as_str().unwrap();
     assert!(listed.contains("\"alias\": \"erp\"") && listed.contains("\"production\": true"), "{listed}");
     assert!(!listed.contains("Mi ERP") && !listed.contains(&p.host) && !listed.contains(&p.password) && !listed.contains("p1"), "{listed}");
