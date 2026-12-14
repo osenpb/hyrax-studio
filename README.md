@@ -107,7 +107,7 @@ DataGrip and DBeaver do a lot, sometimes too much, and they are heavy. Hyrax Stu
 
 ## AI access (MCP)
 
-`hyrax-mcp` is a small [MCP](https://modelcontextprotocol.io) server that connects an AI client to Hyrax. It works with **PostgreSQL and MongoDB**.
+`hyrax-mcp` is a small [MCP](https://modelcontextprotocol.io) server that connects an AI client to Hyrax. It works with **PostgreSQL, MongoDB and Redis**.
 
 ```
 MCP client ──stdio──> hyrax-mcp (no secrets) ──loopback + token──> Hyrax ──read-only tools──> database
@@ -121,7 +121,7 @@ MCP client ──stdio──> hyrax-mcp (no secrets) ──loopback + token─�
 - The assistant sees an alias, never the host, user, password, key paths or tunnels. `hyrax-mcp` does not read the saved connections or the credential store.
 
 **Guardrails on every request**
-- Read tools only. PostgreSQL uses a separate read-only connection and runs one statement inside `BEGIN READ ONLY`, always rolled back; functions that change settings, end sessions, read server files, open other connections or run SQL given as text are refused, even with a quoted name. MongoDB aggregation stages that write or run JavaScript are refused.
+- Read tools only. PostgreSQL uses a separate read-only connection and runs one statement inside `BEGIN READ ONLY`, always rolled back; functions that change settings, end sessions, read server files, open other connections or run SQL given as text are refused, even with a quoted name. MongoDB aggregation stages that write or run JavaScript are refused. Redis has no command input at all: each tool runs its own fixed read commands.
 - Columns and fields whose name looks like a secret (`password`, `token`, `hash`, `card_number`…) come back hidden, and queries that name them are refused.
 - You can choose to show sensitive data when giving access. It is off every time and is never allowed in production.
 - 200 rows or documents, 10 seconds, 30 requests per minute per connection, and capped cell and answer sizes.
@@ -165,7 +165,7 @@ What you should know before trusting Hyrax:
 - `:name` parameters are substituted as escaped literals, not as bound protocol parameters, and are not detected inside strings, comments or `$$` blocks.
 
 **Not available yet**
-- AI access for SQLite and Redis.
+- AI access for SQLite.
 - MySQL / MariaDB, SQL Server and cloud authentication (IAM, Azure AD). `mongodb+srv://`, Redis Cluster and Sentinel.
 - An SSH tunnel for MongoDB replica sets. A MongoDB server with a private CA needs it as a PEM file.
 - Reading `~/.ssh/known_hosts`. Connection strings with libpq parameters other than `sslmode` and `sslrootcert`.
