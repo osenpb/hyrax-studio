@@ -1081,8 +1081,10 @@ button.toggled {
   gap: 8px;
   padding: 5px 12px;
   background: var(--accent-soft);
-  border-bottom: 1px solid var(--border);
+  border-top: 1px solid var(--border);
   flex: none;
+  /* Debajo de la tabla: si apareciera encima, las filas bajarían en pleno arrastre. */
+  order: 1;
 }
 .grid tr.row-selected td:not(.selected) {
   background: var(--accent-soft);
