@@ -767,7 +767,16 @@ async fn pubsub_receives_messages_by_channel_and_pattern_and_stops_when_asked() 
     // Detener cierra la suscripción y la saca de la lista; ya no se puede consultar.
     pubsub::unsubscribe(&s, one.id).unwrap();
     assert!(pubsub::poll(&s, one.id, 0).unwrap_err().contains("ya no existe"));
-    assert_eq!(pubsub::publish(&s, 0, "hyrax-test:chan", "otra").await.unwrap(), 0, "ya nadie escucha ese canal");
+    // La conexión se cierra en segundo plano: se da un margen a que el servidor lo note.
+    let mut listeners = u64::MAX;
+    for _ in 0..50 {
+        listeners = pubsub::publish(&s, 0, "hyrax-test:chan", "otra").await.unwrap();
+        if listeners == 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(listeners, 0, "ya nadie escucha ese canal");
     pubsub::unsubscribe(&s, pat.id).unwrap();
 
     // Un límite de suscripciones evita dejar conexiones abiertas sin control.
