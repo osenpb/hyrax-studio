@@ -85,6 +85,7 @@ interface Tab {
 }
 
 const MAX_PINS = 8;
+const MAX_CLOSED_TABS = 20;
 
 const restoredTabs = (saved: SavedSession): Tab[] =>
   saved.tabs.map((t) => ({ id: t.id, kind: t.kind, connId: t.connId, title: t.title, schema: t.schema, table: t.table, initialSql: t.text, restored: t.kind !== "model" }));
@@ -154,6 +155,10 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<string | null>(previous.active);
   /** Texto actual de cada editor SQL: no pasa por el estado para no redibujar la aplicación en cada tecla. */
   const sqlTexts = useRef<Record<string, string>>({});
+  /** Pestañas que cerró el usuario, la última al final, para `Ctrl+Shift+T`. Solo viven en memoria. */
+  const closedTabs = useRef<{ tab: Tab; index: number }[]>([]);
+  /** Cambios sin aplicar de cada pestaña de tabla. */
+  const pendingChanges = useRef<Record<string, number>>({});
   const sessionTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const latestSession = useRef({ tabs, activeTab });
   latestSession.current = { tabs, activeTab };
@@ -486,7 +491,13 @@ export default function App() {
     }
   }, [connected]);
 
+  /** Lo que se cierra solo (desconectar, borrar) no vuelve con `Ctrl+Shift+T`: ya no tendría con qué abrirse. */
+  const forgetClosed = (predicate: (t: Tab) => boolean) => {
+    closedTabs.current = closedTabs.current.filter((c) => !predicate(c.tab));
+  };
+
   const closeTabsOf = (profileId: string) => {
+    forgetClosed((t) => profileOfSession(t.connId) === profileId);
     setTabs((prev) => prev.filter((t) => profileOfSession(t.connId) !== profileId));
     setActiveTab((cur) => {
       const tab = tabs.find((t) => t.id === cur);
@@ -495,6 +506,7 @@ export default function App() {
   };
 
   const closeTabsWhere = (predicate: (t: Tab) => boolean) => {
+    forgetClosed(predicate);
     const closing = new Set(tabs.filter(predicate).map((t) => t.id));
     if (closing.size === 0) return;
     setTabs((prev) => prev.filter((t) => !closing.has(t.id)));
@@ -625,12 +637,41 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [note]);
 
-  const closeTab = (id: string) => {
+  const closeTab = (id: string, restorable = true) => {
     const index = tabs.findIndex((t) => t.id === id);
+    if (index < 0) return;
+    if (restorable) {
+      const tab = tabs[index];
+      const closed = { tab: { ...tab, initialSql: sqlTexts.current[id] ?? tab.initialSql }, index };
+      closedTabs.current = [...closedTabs.current, closed].slice(-MAX_CLOSED_TABS);
+    }
+    delete pendingChanges.current[id];
     const remaining = tabs.filter((t) => t.id !== id);
     setTabs(remaining);
     if (activeTab === id) setActiveTab(remaining[Math.min(index, remaining.length - 1)]?.id ?? null);
   };
+
+  const reopenTab = () => {
+    let last = closedTabs.current.pop();
+    // Lo que ya se volvió a abrir a mano se salta.
+    while (last && tabs.some((t) => t.id === last!.tab.id)) last = closedTabs.current.pop();
+    if (!last) return;
+    const { tab, index } = last;
+    setTabs((prev) => [...prev.slice(0, index), tab, ...prev.slice(index)]);
+    setActiveTab(tab.id);
+  };
+
+  /** `Ctrl+W`: una tecla no descarta cambios sin aplicar; para eso está el botón de la pestaña. */
+  const closeActiveTab = () => {
+    if (!activeTab) return;
+    if (pendingChanges.current[activeTab]) {
+      setNote(tr("Esta pestaña tiene cambios sin aplicar. Aplícalos o descártalos antes de cerrarla con Ctrl+W."));
+      return;
+    }
+    closeTab(activeTab);
+  };
+  const tabKeys = useRef({ close: closeActiveTab, reopen: reopenTab });
+  tabKeys.current = { close: closeActiveTab, reopen: reopenTab };
 
   const saveProfile = async (profile: ConnectionProfile) => {
     await api.saveProfile(profile);
@@ -665,6 +706,7 @@ export default function App() {
   // Tras borrar todo lo guardado la app queda como recién instalada.
   const afterReset = async () => {
     setResetOpen(false);
+    closedTabs.current = [];
     setTabs([]);
     setActiveTab(null);
     setConnected({});
@@ -753,6 +795,12 @@ export default function App() {
       } else if (key === "b" && !e.shiftKey) {
         e.preventDefault();
         setSidebarHidden((hidden) => !hidden);
+      } else if ((key === "w" && !e.shiftKey) || (key === "t" && e.shiftKey)) {
+        // Se anula siempre, para que la ventana no haga lo suyo; con un diálogo abierto no se toca nada.
+        e.preventDefault();
+        if (document.querySelector(".modal-backdrop")) return;
+        if (key === "w") tabKeys.current.close();
+        else tabKeys.current.reopen();
       }
     };
     window.addEventListener("keydown", onKey, true);
@@ -1067,9 +1115,17 @@ export default function App() {
       {
         key: "close",
         label: tr("Cerrar la pestaña actual"),
+        detail: "Ctrl+W",
         icon: <Icon name="close" size={14} />,
         disabled: !activeTabInfo,
         run: () => activeTabInfo && closeTab(activeTabInfo.id),
+      },
+      {
+        key: "reopen",
+        label: tr("Restaurar la última pestaña cerrada"),
+        detail: "Ctrl+Shift+T",
+        icon: <Icon name="refresh" size={14} />,
+        run: () => tabKeys.current.reopen(),
       },
       {
         key: "theme",
@@ -1416,9 +1472,9 @@ export default function App() {
                   serverLabel={serverLabelOf(t.connId)}
                   readOnly={kvConnected[t.connId]?.readOnly ?? true}
                   onSetReadOnly={(enabled, confirm) => changeKvReadOnly(t.connId, enabled, confirm)}
-                  onDeleted={() => closeTab(t.id)}
+                  onDeleted={() => closeTab(t.id, false)}
                   onRenamed={(newKey) => {
-                    closeTab(t.id);
+                    closeTab(t.id, false);
                     openKey(t.connId, t.kvDb!, newKey);
                   }}
                   onOpenKey={(key) => openKey(t.connId, t.kvDb!, key)}
@@ -1484,6 +1540,9 @@ export default function App() {
                   onOpenTable={(schema, table, filters) => openTable(t.connId, schema, table, filters)}
                   onOpenInSql={(sql) => openSql(t.connId, sql)}
                   onPin={pinResult}
+                  onPendingChange={(n) => {
+                    pendingChanges.current[t.id] = n;
+                  }}
                 />
               ) : t.kind === "ddl" ? (
                 <div className={"tab-body" + (isProduction(t.connId) ? " is-prod" : "")}>

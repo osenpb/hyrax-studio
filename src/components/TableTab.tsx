@@ -48,6 +48,8 @@ interface Props {
   onOpenTable: (schema: string, table: string, filters?: ColumnFilter[]) => void;
   onOpenInSql: (sql: string) => void;
   onPin: (label: string, result: ResultSet) => void;
+  /** Cuántos cambios sin aplicar hay: con alguno, `Ctrl+W` no cierra la pestaña. */
+  onPendingChange?: (count: number) => void;
 }
 
 const PAGE_SIZES = [50, 100, 200, 500, 1000, 2000, 5000];
@@ -66,6 +68,7 @@ export default function TableTab({
   onOpenTable,
   onOpenInSql,
   onPin,
+  onPendingChange,
 }: Props) {
   const seed = useRef<Record<string, string> | null>(null);
   if (seed.current === null) seed.current = equalsInput(initialFilters ?? []);
@@ -224,6 +227,7 @@ export default function TableTab({
   const canEdit = editBlock === null && pkReady;
   const editing = editMode && canEdit;
   const count = pendingCount(pending);
+  useEffect(() => onPendingChange?.(count), [count]);
 
   const editCell = (rowIndex: number, colIndex: number, value: string | null) => {
     const row = rows[rowIndex];

@@ -1054,6 +1054,59 @@ describe("detección de sentencias peligrosas", () => {
   });
 });
 
+describe("atajos de las pestañas", () => {
+  const ctrlW = () => fireEvent.keyDown(window, { key: "w", ctrlKey: true });
+  const ctrlShiftT = () => fireEvent.keyDown(window, { key: "T", ctrlKey: true, shiftKey: true });
+  const tabTitles = () => [...document.querySelectorAll(".tab-title")].map((e) => e.textContent);
+
+  async function openTableAndSql(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await inSidebar().findByText("dev_erp"));
+    await user.click(await screen.findByText("erp_db"));
+    await user.dblClick(await screen.findByText("orders"));
+    await screen.findByLabelText("Filtrar total");
+    await user.click(screen.getAllByTitle(/Nuevo editor SQL/)[0]);
+  }
+
+  it("Ctrl+W cierra la pestaña activa y Ctrl+Shift+T las devuelve en su sitio", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await openTableAndSql(user);
+    expect(tabTitles()).toEqual(["orders", "SQL 1"]);
+
+    ctrlW();
+    await waitFor(() => expect(tabTitles()).toEqual(["orders"]));
+    ctrlW();
+    await waitFor(() => expect(tabTitles()).toEqual([]));
+
+    ctrlShiftT();
+    await waitFor(() => expect(tabTitles()).toEqual(["orders"]));
+    ctrlShiftT();
+    await waitFor(() => expect(tabTitles()).toEqual(["orders", "SQL 1"]));
+    ctrlShiftT();
+    expect(tabTitles()).toEqual(["orders", "SQL 1"]);
+  });
+
+  it("Ctrl+W no descarta cambios sin aplicar", async () => {
+    readOnlyState = false;
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await inSidebar().findByText("dev_erp"));
+    await user.click(await screen.findByText("erp_db"));
+    await user.dblClick(await screen.findByText("orders"));
+    await screen.findByLabelText("Filtrar total");
+    await user.click(screen.getByText("Editar datos"));
+    await user.dblClick(screen.getByText("10"));
+    const input = await screen.findByLabelText("Editar celda");
+    await user.clear(input);
+    await user.type(input, "11{Enter}");
+    await screen.findByText("1 cambio pendiente");
+
+    ctrlW();
+    expect(await screen.findByText(/cambios sin aplicar/)).toBeTruthy();
+    expect(tabTitles()).toEqual(["orders"]);
+  });
+});
+
 describe("edición de datos en el visor", () => {
   async function openOrdersEditable(user: ReturnType<typeof userEvent.setup>) {
     await user.click(await inSidebar().findByText("dev_erp"));

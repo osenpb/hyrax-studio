@@ -89,6 +89,7 @@ DataGrip and DBeaver do a lot, sometimes too much, and they are heavy. Hyrax Stu
 
 **Connect**
 - The sidebar can be hidden to give the whole window to your work (button at its top, or `Ctrl+B`).
+- `Ctrl+W` closes the current tab (not a table with unapplied changes) and `Ctrl+Shift+T` reopens the last one you closed.
 - A start screen with your saved connections (engine badge, production mark, most recently used first), hidden behind a **Connections** arrow until you open it.
 - Paste `postgresql://…`, `mongodb://…` or `redis://…` strings; the engine is detected from the scheme.
 - Import connections from DBeaver and pgAdmin (passwords are never read).

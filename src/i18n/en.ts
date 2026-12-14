@@ -144,6 +144,8 @@ export const en: Record<string, string> = {
   "Ver DDL de la tabla abierta": "View DDL of the open table",
   "abre una tabla": "open a table",
   "Cerrar la pestaña actual": "Close the current tab",
+  "Restaurar la última pestaña cerrada": "Reopen the last closed tab",
+  "Esta pestaña tiene cambios sin aplicar. Aplícalos o descártalos antes de cerrarla con Ctrl+W.": "This tab has changes that are not applied. Apply or discard them before closing it with Ctrl+W.",
   "Cambiar tema (automático, oscuro, claro)": "Change theme (automatic, dark, light)",
   "Nueva conexión…": "New connection…",
   "Importar conexiones": "Import connections",
