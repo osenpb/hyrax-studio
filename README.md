@@ -105,12 +105,66 @@ DataGrip and DBeaver do a lot, sometimes too much, and they are heavy. Hyrax Stu
 
 **English and Spanish** interface (English by default): the gear icon in the sidebar opens Settings, where you change the language, the theme and erase saved data. Dark, light or automatic theme. Inter and JetBrains Mono fonts are bundled with the app.
 
+## Architecture
+
+One desktop process: a React interface inside the system WebView and a Rust backend that holds the connections and the secrets. The interface never opens a database connection or reads a password.
+
+```mermaid
+flowchart TB
+    client["MCP client<br/>(Claude Code or another)"] -- stdio --> bridge["hyrax-mcp<br/>no secrets"]
+
+    subgraph app["Hyrax Studio"]
+        ui["Interface<br/>React + TypeScript"]
+        commands["Tauri commands"]
+        ai["AI access<br/>grants, masking, audit"]
+        engines["Engines in Rust<br/>PostgreSQL, SQLite, MongoDB, Redis"]
+        profiles["Saved connections"]
+        ssh["SSH tunnel<br/>(optional)"]
+
+        ui -- invoke --> commands
+        commands --> engines
+        commands --> profiles
+        ai -- reads only --> engines
+    end
+
+    bridge -- "127.0.0.1 + token" --> ai
+    profiles --> json[("profiles.json<br/>no passwords")]
+    profiles --> store[("OS credential store<br/>passwords and SSH keys")]
+    engines --> file[("SQLite file")]
+    engines -- "direct, optional TLS" --> servers[("PostgreSQL, MongoDB<br/>and Redis servers")]
+    engines -.-> ssh
+    ssh -.-> servers
+```
+
+Design decisions and trade-offs are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 ## AI access (MCP)
 
 `hyrax-mcp` is a small [MCP](https://modelcontextprotocol.io) server that connects an AI client to Hyrax. It works with **PostgreSQL, MongoDB and Redis**.
 
-```
-MCP client ──stdio──> hyrax-mcp (no secrets) ──loopback + token──> Hyrax ──read-only tools──> database
+```mermaid
+sequenceDiagram
+    actor You
+    participant AI as MCP client
+    participant Bridge as hyrax-mcp
+    participant App as Hyrax
+    participant DB as Database
+
+    You->>App: Give access to a connection (level and duration)
+    Note over App: Opens a socket on 127.0.0.1<br/>and writes its port and a new token
+    AI->>Bridge: Tool call (stdio)
+    Bridge->>App: Request + token
+    Note over App: Checks token, rate limit, grant,<br/>level and the query itself
+    alt Not allowed
+        App-->>Bridge: Refused, and logged
+    else Allowed
+        App->>DB: Read on a separate connection
+        DB-->>App: Result (capped)
+        Note over App: Hides secret-looking fields<br/>and writes the audit log
+        App-->>Bridge: Answer
+    end
+    Bridge-->>AI: Tool result
+    You->>App: Revoke, let it expire or close Hyrax
 ```
 
 **You decide what it sees**
