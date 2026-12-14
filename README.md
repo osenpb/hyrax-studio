@@ -105,6 +105,7 @@ MCP client ──stdio──> hyrax-mcp (no secrets) ──loopback + token─�
 **Guardrails on every request**
 - Read tools only. PostgreSQL uses a separate read-only connection and runs one statement inside `BEGIN READ ONLY`, always rolled back; functions that change settings, end sessions, read server files, open other connections or run SQL given as text are refused, even with a quoted name. MongoDB aggregation stages that write or run JavaScript are refused.
 - Columns and fields whose name looks like a secret (`password`, `token`, `hash`, `card_number`…) come back hidden, and queries that name them are refused.
+- You can choose to show sensitive data when giving access. It is off every time and is never allowed in production.
 - 200 rows or documents, 10 seconds, 30 requests per minute per connection, and capped cell and answer sizes.
 - A local audit log with the time, connection, tool, query text and outcome, never the returned rows. If it cannot be written, access fails.
 - The local channel listens on `127.0.0.1` only while some access is active, with a new token each time.
