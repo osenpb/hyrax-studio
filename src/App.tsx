@@ -133,12 +133,12 @@ const KIND_LABEL: Record<ObjectKind, string> = {
 
 const WRITE_WINDOW_MS = 10 * 60 * 1000;
 
-type Theme = "auto" | "light" | "dark";
+type Theme = "auto" | "light" | "dark" | "warm";
 
 function loadTheme(): Theme {
   try {
     const saved = localStorage.getItem("hyrax-theme");
-    return saved === "light" || saved === "dark" ? saved : "auto";
+    return saved === "light" || saved === "dark" || saved === "warm" ? saved : "auto";
   } catch {
     return "auto";
   }
@@ -777,7 +777,7 @@ export default function App() {
     setTabs((prev) => prev.map((t) => (t.restored && t.connId in connected ? { ...t, restored: false } : t)));
   }, [tabs, connected]);
 
-  const cycleTheme = () => setTheme((cur) => (cur === "auto" ? "dark" : cur === "dark" ? "light" : "auto"));
+  const cycleTheme = () => setTheme((cur) => (cur === "auto" ? "dark" : cur === "dark" ? "light" : cur === "light" ? "warm" : "auto"));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1129,7 +1129,7 @@ export default function App() {
       },
       {
         key: "theme",
-        label: tr("Cambiar tema (automático, oscuro, claro)"),
+        label: tr("Cambiar tema (automático, oscuro, claro, cálido)"),
         icon: <Icon name="moon" size={14} />,
         run: cycleTheme,
       },

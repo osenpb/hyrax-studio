@@ -66,8 +66,41 @@
   color-scheme: light;
 }
 
+:root[data-theme="warm"] {
+  --bg: #f1e8d8;
+  --surface: #fbf6ec;
+  --surface-2: #f6efe0;
+  --surface-3: #ece1cd;
+  --surface-hover: #f0e6d3;
+  --border: #e0d3bb;
+  --border-strong: #cbb999;
+  --text: #3a3128;
+  --text-soft: #5d4f40;
+  --muted: #86765f;
+  --accent: #b4531a;
+  --accent-strong: #98430f;
+  --on-accent: #ffffff;
+  --accent-soft: rgba(180, 83, 26, 0.13);
+  --ok: #4a7a35;
+  --ok-soft: rgba(74, 122, 53, 0.13);
+  --warn: #a2620a;
+  --warn-soft: rgba(162, 98, 10, 0.13);
+  --danger: #c0392b;
+  --danger-soft: rgba(192, 57, 43, 0.11);
+  --zebra: rgba(90, 60, 20, 0.035);
+  --shadow: 0 10px 40px rgba(70, 45, 10, 0.2);
+  --tok-keyword: #a8441a;
+  --tok-string: #4a7a35;
+  --tok-number: #96660a;
+  --tok-comment: #9a8b76;
+  --tok-type: #7a4a8c;
+  --tok-operator: #5d4f40;
+  --mono-weight: 400;
+  color-scheme: light;
+}
+
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]):not([data-theme="light"]) {
+  :root:not([data-theme="dark"]):not([data-theme="light"]):not([data-theme="warm"]) {
     --bg: #f2f5f9;
     --surface: #ffffff;
     --surface-2: #f5f8fb;
@@ -840,7 +873,7 @@ button.toggled {
   text-align: right;
   color: #7ea6e8;
 }
-:root[data-theme="light"] .grid td.num {
+:root[data-mode="light"] .grid td.num {
   color: #1d4fd8;
 }
 .grid td.bool {

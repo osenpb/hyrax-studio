@@ -1574,7 +1574,7 @@ select.small {
 .er-group text.big {
   font-size: 20px;
 }
-:root[data-theme="light"] .er-group text {
+:root[data-mode="light"] .er-group text {
   fill: hsl(var(--hue) 60% 38%);
 }
 .er-mini {

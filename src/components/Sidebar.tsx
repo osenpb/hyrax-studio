@@ -123,7 +123,7 @@ interface Props {
   profiles: ConnectionProfile[];
   connected: Record<string, SessionInfo>;
   selectedConn: string | null;
-  theme: "auto" | "light" | "dark";
+  theme: "auto" | "light" | "dark" | "warm";
   onCycleTheme: () => void;
   onSettings: () => void;
   onSelectConn: (id: string) => void;
@@ -889,7 +889,7 @@ export default function Sidebar(props: Props) {
         <span className="spacer" />
         <button
           className="ghost icon-btn"
-          title={t("Tema: {name}", { name: props.theme === "auto" ? t("automático") : props.theme === "dark" ? t("oscuro") : t("claro") })}
+          title={t("Tema: {name}", { name: props.theme === "auto" ? t("automático") : props.theme === "dark" ? t("oscuro") : props.theme === "warm" ? t("cálido") : t("claro") })}
           onClick={props.onCycleTheme}
         >
           {props.theme === "auto" ? <span className="theme-auto">A</span> : <Icon name={props.theme === "dark" ? "moon" : "sun"} size={14} />}

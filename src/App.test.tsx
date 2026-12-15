@@ -4141,6 +4141,9 @@ describe("ajustes e idioma", () => {
     expect(localStorage.getItem("hyrax-theme")).toBe("dark");
     await user.click(within(dialog).getByRole("button", { name: "Claro" }));
     expect(localStorage.getItem("hyrax-theme")).toBe("light");
+    await user.click(within(dialog).getByRole("button", { name: "Cálido" }));
+    expect(localStorage.getItem("hyrax-theme")).toBe("warm");
+    expect(document.documentElement.getAttribute("data-mode")).toBe("light");
 
     await user.click(within(dialog).getByRole("button", { name: /Borrar conexiones y contraseñas guardadas/ }));
     expect(screen.queryByRole("dialog", { name: "Ajustes" })).toBeNull();

@@ -1,7 +1,7 @@
 import { LANGS, getLang, setLang, t, useLang, type Lang } from "../i18n";
 import Icon from "./Icon";
 
-type Theme = "auto" | "light" | "dark";
+type Theme = "auto" | "light" | "dark" | "warm";
 
 interface Props {
   theme: Theme;
@@ -17,6 +17,7 @@ export default function SettingsDialog({ theme, onTheme, onEraseData, onClose }:
     { value: "auto", label: t("Automático") },
     { value: "light", label: t("Claro") },
     { value: "dark", label: t("Oscuro") },
+    { value: "warm", label: t("Cálido") },
   ];
 
   return (
