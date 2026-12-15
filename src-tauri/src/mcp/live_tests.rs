@@ -237,6 +237,66 @@ async fn postgres_tools_read_but_can_never_change_anything() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// El perfil apunta a una base y el usuario comparte otra: la IA ve solo la compartida y no puede pedir otra.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "necesita un PostgreSQL desechable (HYRAX_WRITE_TEST_*)"]
+async fn postgres_ai_only_sees_the_database_the_user_shared() {
+    use crate::testing::{profile, run, value};
+    let admin = crate::db::connect(&profile(false)).await.unwrap();
+    run(&admin, "DROP DATABASE IF EXISTS hyrax_mcp_other WITH (FORCE)").await;
+    run(&admin, "CREATE DATABASE hyrax_mcp_other").await;
+    run(&admin, "DROP SCHEMA IF EXISTS only_scratch CASCADE; CREATE SCHEMA only_scratch; CREATE TABLE only_scratch.t (id int)").await;
+    let mut other = profile(false);
+    other.database = "hyrax_mcp_other".to_string();
+    let other_admin = crate::db::connect(&other).await.unwrap();
+    run(&other_admin, "CREATE SCHEMA only_other; CREATE TABLE only_other.t (id int); INSERT INTO only_other.t VALUES (7)").await;
+
+    let p = profile(false);
+    let dir = temp("pg-db");
+    write_profiles(
+        &dir,
+        json!([{ "id": "p1", "name": "Mi ERP", "host": p.host, "port": p.port, "database": p.database, "user": p.user, "password": p.password,
+                 "sslMode": "disable", "readOnly": false, "production": false, "engine": "postgres" }]),
+    );
+    let ctx = Context::new(&dir);
+    let share = |database: Option<&str>| {
+        ctx.grants
+            .grant_database("p1", "erp", Engine::Postgres, false, Level::Data, 30, None, "Mi ERP", database.map(str::to_string))
+            .unwrap();
+        ctx.backends.forget("p1");
+    };
+    let schemas = |answer: &Value| ok(answer).as_array().unwrap().iter().filter_map(|s| s.as_str().map(str::to_string)).collect::<Vec<_>>();
+
+    // Compartida la otra base: se ven sus schemas y sus filas, no los de la base del perfil.
+    share(Some("hyrax_mcp_other"));
+    let names = schemas(&call(&ctx, "list_schemas", json!({ "connection": "erp" })).await);
+    assert!(names.contains(&"only_other".to_string()) && !names.contains(&"only_scratch".to_string()), "{names:?}");
+    let answer = call(&ctx, "run_query", json!({ "connection": "erp", "sql": "SELECT current_database(), (SELECT id FROM only_other.t)" })).await;
+    assert!(ok(&answer).to_string().contains("hyrax_mcp_other"), "{answer}");
+    // La IA no puede cambiar de base: un argumento «database» se ignora y las consultas entre bases no existen.
+    let answer = call(&ctx, "list_schemas", json!({ "connection": "erp", "database": "scratch" })).await;
+    assert!(!schemas(&answer).contains(&"only_scratch".to_string()), "{answer}");
+    let seen = call(&ctx, "list_connections", json!({})).await;
+    assert!(ok(&seen).to_string().contains("hyrax_mcp_other"), "{seen}");
+
+    // Volver a dar acceso con otra base reemplaza la sesión abierta, sin tener que reiniciar nada.
+    ctx.grants.grant_database("p1", "erp", Engine::Postgres, false, Level::Data, 30, None, "Mi ERP", Some("scratch".to_string())).unwrap();
+    let names = schemas(&call(&ctx, "list_schemas", json!({ "connection": "erp" })).await);
+    assert!(names.contains(&"only_scratch".to_string()) && !names.contains(&"only_other".to_string()), "{names:?}");
+
+    // Sin base elegida se usa la del perfil.
+    share(None);
+    let answer = call(&ctx, "run_query", json!({ "connection": "erp", "sql": "SELECT current_database()" })).await;
+    assert!(ok(&answer).to_string().contains("scratch"), "{answer}");
+
+    run(&admin, "DROP SCHEMA only_scratch CASCADE").await;
+    drop(other_admin);
+    ctx.backends.clear();
+    run(&admin, "DROP DATABASE hyrax_mcp_other WITH (FORCE)").await;
+    let _ = value(&admin, "SELECT 1").await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Las formas de saltarse las comprobaciones que encontró la auditoría (A-01 a A-04), contra un servidor real.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "necesita un PostgreSQL desechable (HYRAX_WRITE_TEST_*) con la extensión dblink disponible"]
