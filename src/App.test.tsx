@@ -2354,12 +2354,27 @@ describe("menú contextual y eliminar", () => {
     await user.clear(within(dlg).getByLabelText("Alias para la IA"));
     await user.type(within(dlg).getByLabelText("Alias para la IA"), "erp");
     await user.click(within(dlg).getByRole("button", { name: "Dar acceso" }));
-    await waitFor(() => expect(calls.filter((c) => c.cmd === "mcp_grant").pop()?.args).toEqual({ id: "p1", level: "structure", minutes: 30, alias: "erp", confirm: null }));
+    await waitFor(() => expect(calls.filter((c) => c.cmd === "mcp_grant").pop()?.args).toEqual({ id: "p1", level: "structure", minutes: 30, alias: "erp", confirm: null, database: "postgres" }));
     expect(await within(dlg).findByText(/Acceso activo/)).toBeTruthy();
     expect(within(dlg).getByText("SELECT 1")).toBeTruthy();
     await user.click(within(dlg).getByRole("button", { name: "Revocar acceso" }));
     await waitFor(() => expect(calls.some((c) => c.cmd === "mcp_revoke")).toBe(true));
     expect(await within(dlg).findByRole("button", { name: "Dar acceso" })).toBeTruthy();
+  });
+
+  it("el acceso para la IA comparte la base que tienes abierta, no la del perfil", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await inSidebar().findByText("dev_erp"));
+    await user.click(await screen.findByText("erp_db"));
+    await screen.findByText("orders");
+    await user.click(inSidebar().getAllByTitle("Acceso para IA")[1]);
+    const dlg = await screen.findByRole("dialog", { name: "Acceso para IA" });
+    const select = within(dlg).getByLabelText("Base de datos para la IA") as HTMLSelectElement;
+    expect(select.value).toBe("erp_db");
+    expect([...select.options].map((o) => o.value).sort()).toEqual(["erp_db", "postgres"]);
+    await user.click(within(dlg).getByRole("button", { name: "Dar acceso" }));
+    await waitFor(() => expect(calls.filter((c) => c.cmd === "mcp_grant").pop()?.args).toMatchObject({ id: "p1", database: "erp_db" }));
   });
 
   it("una conexión de Redis también tiene el candado de acceso para la IA", async () => {

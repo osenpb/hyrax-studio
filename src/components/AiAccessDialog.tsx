@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, errorText, type AiAuditEntry, type AiGrant, type AiLevel, type AiWriteAccess, type ConnectionProfile } from "../api";
+import { api, databaseOfSession, errorText, type AiAuditEntry, type AiGrant, type AiLevel, type AiWriteAccess, type ConnectionProfile } from "../api";
 import { formatDuration } from "../kv";
 import { t } from "../i18n";
 import Icon from "./Icon";
@@ -10,6 +10,8 @@ interface Props {
   profile: ConnectionProfile;
   /** Una sesión abierta de esta conexión, si la hay: de ella salen los schemas para el usuario limitado. */
   session?: string;
+  /** Las bases de esta conexión que el usuario tiene abiertas: son las que puede compartir con la IA. */
+  openDatabases?: string[];
   onClose: () => void;
 }
 
@@ -22,12 +24,16 @@ const DURATIONS: { minutes: number; label: string }[] = [
 const OUTCOME: Record<AiAuditEntry["outcome"], string> = { ok: "Correcta", denied: "Rechazada", error: "Error" };
 
 /** Da, ve y revoca el acceso de una IA a una conexión. Todo lo decide Hyrax; la IA nunca recibe credenciales. */
-export default function AiAccessDialog({ profile, session, onClose }: Props) {
+export default function AiAccessDialog({ profile, session, openDatabases = [], onClose }: Props) {
   const [grant, setGrant] = useState<AiGrant | null>(null);
   const [audit, setAudit] = useState<AiAuditEntry[]>([]);
   const [level, setLevel] = useState<AiLevel>("data");
   const [minutes, setMinutes] = useState(60);
   const [alias, setAlias] = useState(profile.name);
+  // PostgreSQL: la IA ve una sola base, la que se elige aquí (por defecto la que tienes abierta, no la del perfil).
+  const databases = [...new Set([...openDatabases, profile.database].map((d) => d.trim()).filter(Boolean))];
+  const [database, setDatabase] = useState(() => (session ? databaseOfSession(session) : "") || openDatabases[0] || profile.database);
+  const shared = profile.engine === "postgres" && database.trim() !== "" ? database.trim() : null;
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   // Apagado cada vez que se abre el diálogo y después de dar un acceso.
@@ -91,12 +97,12 @@ export default function AiAccessDialog({ profile, session, onClose }: Props) {
   const asks = profile.production && level === "data";
   const give = () =>
     run(async () => {
-      if (asks && !accepted && (await api.mcpNeedsConsent(profile.id, level))) {
+      if (asks && !accepted && (await api.mcpNeedsConsent(profile.id, level, shared))) {
         setRisky(true);
         return;
       }
       const show = sensitive && level === "data" && !profile.production;
-      await api.mcpGrant(profile.id, level, minutes, alias.trim() || null, profile.production ? typed : null, asks && accepted, show);
+      await api.mcpGrant(profile.id, level, minutes, alias.trim() || null, profile.production ? typed : null, asks && accepted, show, shared);
       setSensitive(false);
       setRisky(false);
       setAccepted(false);
@@ -133,6 +139,19 @@ export default function AiAccessDialog({ profile, session, onClose }: Props) {
                   : t("Lo que la IA consulte pasa por el proveedor del modelo.")}
               </span>
             </div>
+            {profile.engine === "postgres" && (
+              <label>
+                <span>{t("Base de datos")}</span>
+                <select aria-label={t("Base de datos para la IA")} value={database} onChange={(e) => setDatabase(e.target.value)}>
+                  {databases.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+                <small className="muted">{t("La IA solo verá esta base, no el resto del servidor.")}</small>
+              </label>
+            )}
             <label>
               <span>{t("Nivel")}</span>
               <select aria-label={t("Nivel de acceso")} value={level} onChange={(e) => setLevel(e.target.value as AiLevel)}>
@@ -202,7 +221,8 @@ export default function AiAccessDialog({ profile, session, onClose }: Props) {
           <div className="alert alert-warn">
             <Icon name="unlock" size={15} />
             <span>
-              {t("Acceso activo")}: <strong>{grant.alias}</strong> · {grant.level === "data" ? t("Estructura y lectura de datos") : t("Solo estructura (tablas y columnas)")} ·{" "}
+              {t("Acceso activo")}: <strong>{grant.alias}</strong>
+              {grant.database && <> · {t("Base")}: <strong>{grant.database}</strong></>} · {grant.level === "data" ? t("Estructura y lectura de datos") : t("Solo estructura (tablas y columnas)")} ·{" "}
               {t("Le quedan {time}", { time: formatDuration(grant.secondsLeft * 1000) })}
               {grant.sensitive && <strong> · {t("Datos sensibles visibles")}</strong>}
             </span>

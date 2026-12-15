@@ -789,6 +789,8 @@ export const en: Record<string, string> = {
   "Alias para la IA": "Alias for the AI",
   "Escribe el nombre de la conexión para confirmar": "Type the connection name to confirm",
   "Acceso activo": "Active access",
+  "Base de datos para la IA": "Database for the AI",
+  "La IA solo verá esta base, no el resto del servidor.": "The AI will only see this database, not the rest of the server.",
   "Le quedan {time}": "{time} left",
   "Últimas peticiones": "Latest requests",
   "Sin peticiones todavía.": "No requests yet.",

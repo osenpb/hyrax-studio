@@ -1708,7 +1708,12 @@ export default function App() {
         />
       )}
       {aiPanel && <AiAccessPanel profiles={profiles} onConfigure={setAiProfile} onClose={() => setAiPanel(false)} />}
-      {aiProfile && <AiAccessDialog profile={aiProfile} session={Object.keys(connected).find((k) => profileOfSession(k) === aiProfile.id)} onClose={() => setAiProfile(null)} />}
+      {aiProfile && (() => {
+        // La base que se ofrece por defecto es la que estás mirando (la seleccionada), si no la última que abriste.
+        const open = Object.keys(connected).filter((k) => profileOfSession(k) === aiProfile.id);
+        const active = selectedConn && open.includes(selectedConn) ? selectedConn : open[open.length - 1];
+        return <AiAccessDialog profile={aiProfile} session={active} openDatabases={open.map(databaseOfSession)} onClose={() => setAiProfile(null)} />;
+      })()}
       {toDelete && (
         <div className="modal-backdrop" onMouseDown={() => setToDelete(null)}>
           <div className="modal small" onMouseDown={(e) => e.stopPropagation()}>

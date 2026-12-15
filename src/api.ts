@@ -157,6 +157,8 @@ export interface AiGrant {
   /** Los datos sensibles salen sin ocultar (nunca en producción). */
   sensitive?: boolean;
   secondsLeft: number;
+  /** PostgreSQL: la base que se compartió con la IA. */
+  database?: string;
 }
 
 export interface AiAuditEntry {
@@ -902,9 +904,28 @@ export const api = {
   ) => invoke<string>("mongo_update_many", { id, database, collection, filter, update, expected, confirm, confirmAll }),
   mongoDropCollection: (id: string, database: string, collection: string, confirm: string, confirmDatabase: string) =>
     invoke<string>("mongo_drop_collection", { id, database, collection, confirm, confirmDatabase }),
-  mcpGrant: (id: string, level: AiLevel, minutes: number, alias: string | null, confirm: string | null, acceptWrites = false, showSensitive = false) =>
-    invoke<AiGrant>("mcp_grant", { id, level, minutes, alias, confirm, ...(acceptWrites && { acceptWrites }), ...(showSensitive && { showSensitive }) }),
-  mcpNeedsConsent: (id: string, level: AiLevel) => invoke<boolean>("mcp_needs_consent", { id, level }),
+  mcpGrant: (
+    id: string,
+    level: AiLevel,
+    minutes: number,
+    alias: string | null,
+    confirm: string | null,
+    acceptWrites = false,
+    showSensitive = false,
+    database: string | null = null,
+  ) =>
+    invoke<AiGrant>("mcp_grant", {
+      id,
+      level,
+      minutes,
+      alias,
+      confirm,
+      ...(acceptWrites && { acceptWrites }),
+      ...(showSensitive && { showSensitive }),
+      ...(database && { database }),
+    }),
+  mcpNeedsConsent: (id: string, level: AiLevel, database: string | null = null) =>
+    invoke<boolean>("mcp_needs_consent", { id, level, ...(database && { database }) }),
   mcpInfo: () => invoke<{ path: string; exists: boolean }>("mcp_info"),
   mcpRevoke: (id: string) => invoke<boolean>("mcp_revoke", { id }),
   mcpStatus: () => invoke<AiGrant[]>("mcp_status"),
