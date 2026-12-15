@@ -49,6 +49,7 @@ impl Backends {
     }
 
     /// La sesión de PostgreSQL de la IA para `id` con la base del perfil, siempre abierta en solo lectura.
+    #[cfg(test)]
     pub async fn pg(&self, id: &str) -> Result<Arc<Session>, String> {
         self.pg_in(id, None).await
     }

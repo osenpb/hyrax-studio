@@ -99,6 +99,7 @@ impl Grants {
     }
 
     /// Da acceso a la conexión `id`. En producción exige escribir `expected` (el nombre de la conexión).
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub fn grant_at(
         &self,
@@ -152,6 +153,8 @@ impl Grants {
         Ok(info)
     }
 
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
     pub fn grant(
         &self,
         id: &str,
