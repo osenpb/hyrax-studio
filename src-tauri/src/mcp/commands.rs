@@ -24,17 +24,25 @@ pub async fn mcp_grant(
     confirm: Option<String>,
     accept_writes: Option<bool>,
     show_sensitive: Option<bool>,
+    database: Option<String>,
 ) -> Result<GrantInfo, String> {
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    let profile = profiles::find(&dir, &id)?;
+    let mut profile = profiles::find(&dir, &id)?;
     if !matches!(profile.engine, Engine::Postgres | Engine::Mongodb | Engine::Redis) {
         return Err("Esta conexión es de un motor que todavía no admite acceso para la IA (por ahora PostgreSQL, MongoDB y Redis).".to_string());
+    }
+    // PostgreSQL: se comparte la base que el usuario eligió (la que tiene abierta), no la que figure en el perfil. Para
+    // el resto de motores no hay nada que elegir aquí.
+    let database = database.map(|d| d.trim().to_string()).filter(|d| !d.is_empty() && profile.engine == Engine::Postgres);
+    if let Some(database) = &database {
+        // La confirmación de «esta cuenta puede escribir» se recuerda por cuenta y base: otra base vuelve a preguntar.
+        profile.database = database.clone();
     }
     let alias = alias.filter(|a| !a.trim().is_empty()).unwrap_or_else(|| profile.name.clone());
     // Se comprueba antes de dar el acceso, para que no exista ni un instante sin la confirmación. Con el nombre mal
     // escrito no se abre nada: el permiso lo rechaza más abajo.
     let named = confirm.as_deref() == Some(profile.name.as_str());
-    if accept_writes != Some(true) && named && needs_write_consent(&gateway, &dir, &profile, level).await? {
+    if accept_writes != Some(true) && named && needs_write_consent(&gateway, &dir, &profile, level, database.as_deref()).await? {
         return Err("Esta cuenta puede escribir en producción: para dar acceso a los datos a la IA hay que confirmarlo.".to_string());
     }
     let reveal = show_sensitive == Some(true) && level == Level::Data;
@@ -43,10 +51,19 @@ pub async fn mcp_grant(
         return Err(NO_REVEAL_IN_PRODUCTION.to_string());
     }
     // En producción se escribe el nombre de la conexión, igual para todos los motores.
-    let mut info = gateway
-        .ctx
-        .grants
-        .grant(&id, &alias, profile.engine, profile.production, level, minutes, confirm.as_deref(), &profile.name)?;
+    let mut info = gateway.ctx.grants.grant_database(
+        &id,
+        &alias,
+        profile.engine,
+        profile.production,
+        level,
+        minutes,
+        confirm.as_deref(),
+        &profile.name,
+        database.clone(),
+    )?;
+    // Si ya había una sesión de la IA abierta en otra base, no se reutiliza.
+    gateway.ctx.backends.forget(&id);
     if reveal {
         info = gateway.ctx.grants.reveal(&id)?;
     }
@@ -64,11 +81,11 @@ pub async fn mcp_grant(
 
 /// Solo en producción y al dar acceso a los datos: ¿la cuenta, tal como la usaría la IA, podría escribir y todavía
 /// no se aceptó para ella?
-async fn needs_write_consent(gateway: &Gateway, dir: &Path, profile: &ConnectionProfile, level: Level) -> Result<bool, String> {
+async fn needs_write_consent(gateway: &Gateway, dir: &Path, profile: &ConnectionProfile, level: Level, database: Option<&str>) -> Result<bool, String> {
     if !(profile.production && level == Level::Data) || consent::accepted(dir, profile) {
         return Ok(false);
     }
-    let found = privileges::can_write(&gateway.ctx.backends, &profile.id, profile.engine).await;
+    let found = privileges::can_write(&gateway.ctx.backends, &profile.id, profile.engine, database).await;
     // La conexión abierta para comprobarlo no se queda: la siguiente petición abre la suya.
     gateway.ctx.backends.forget(&profile.id);
     found
@@ -76,10 +93,14 @@ async fn needs_write_consent(gateway: &Gateway, dir: &Path, profile: &Connection
 
 /// Para que la interfaz pida la confirmación antes de dar el acceso.
 #[tauri::command]
-pub async fn mcp_needs_consent(app: AppHandle, gateway: State<'_, Arc<Gateway>>, id: String, level: Level) -> Result<bool, String> {
+pub async fn mcp_needs_consent(app: AppHandle, gateway: State<'_, Arc<Gateway>>, id: String, level: Level, database: Option<String>) -> Result<bool, String> {
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    let profile = profiles::find(&dir, &id)?;
-    needs_write_consent(&gateway, &dir, &profile, level).await
+    let mut profile = profiles::find(&dir, &id)?;
+    let database = database.map(|d| d.trim().to_string()).filter(|d| !d.is_empty() && profile.engine == Engine::Postgres);
+    if let Some(database) = &database {
+        profile.database = database.clone();
+    }
+    needs_write_consent(&gateway, &dir, &profile, level, database.as_deref()).await
 }
 
 /// Dónde está el servidor MCP (`hyrax-mcp`, junto a la app) para mostrar el comando que lo registra en el cliente de IA.
@@ -101,10 +122,10 @@ pub fn mcp_info() -> McpInfo {
 /// conexión de solo lectura de la IA.
 #[tauri::command]
 pub async fn mcp_write_access(gateway: State<'_, Arc<Gateway>>, id: String) -> Result<WriteAccess, String> {
-    if !gateway.ctx.grants.list().iter().any(|g| g.id == id && g.engine == Engine::Postgres) {
+    let Some(grant) = gateway.ctx.grants.list().into_iter().find(|g| g.id == id && g.engine == Engine::Postgres) else {
         return Err("Esa conexión no tiene acceso para la IA activo.".to_string());
-    }
-    let session = gateway.ctx.backends.pg(&id).await?;
+    };
+    let session = gateway.ctx.backends.pg_in(&id, grant.database.as_deref()).await?;
     privileges::write_access(&session).await
 }
 

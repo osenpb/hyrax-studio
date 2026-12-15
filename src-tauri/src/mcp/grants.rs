@@ -30,6 +30,8 @@ pub struct Grant {
     pub alias: String,
     pub engine: Engine,
     pub production: bool,
+    /// PostgreSQL: la base que el usuario compartió. La IA no la elige ni la cambia; sin ella se usa la del perfil.
+    pub database: Option<String>,
     /// Los datos con nombre sensible salen sin ocultar. Apagado al dar acceso y nunca en producción.
     pub reveal: bool,
     pub expires: Instant,
@@ -47,6 +49,8 @@ pub struct GrantInfo {
     pub level: Level,
     pub sensitive: bool,
     pub seconds_left: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub database: Option<String>,
 }
 
 /// Lo que ve la IA: nunca el id interno, el nombre de la conexión ni nada de su configuración.
@@ -58,6 +62,9 @@ pub struct VisibleConnection {
     pub production: bool,
     pub level: Level,
     pub seconds_left: u64,
+    /// La base de PostgreSQL que se ve: es un nombre que el usuario ya eligió, no un dato de la configuración.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub database: Option<String>,
 }
 
 /// Admite una petición más en la ventana de un minuto, o la rechaza sin contarla.
@@ -105,6 +112,24 @@ impl Grants {
         confirm: Option<&str>,
         expected: &str,
     ) -> Result<GrantInfo, String> {
+        self.grant_database_at(now, id, alias, engine, production, level, minutes, confirm, expected, None)
+    }
+
+    /// Como `grant_at`, pero fijando la base de PostgreSQL que se comparte.
+    #[allow(clippy::too_many_arguments)]
+    pub fn grant_database_at(
+        &self,
+        now: Instant,
+        id: &str,
+        alias: &str,
+        engine: Engine,
+        production: bool,
+        level: Level,
+        minutes: u64,
+        confirm: Option<&str>,
+        expected: &str,
+        database: Option<String>,
+    ) -> Result<GrantInfo, String> {
         if !DURATIONS_MIN.contains(&minutes) {
             return Err("La duración del acceso debe ser de 30 minutos, 1 hora o 4 horas.".to_string());
         }
@@ -120,7 +145,8 @@ impl Grants {
             return Err("Ya hay otra conexión con acceso que usa ese alias. Elige otro.".to_string());
         }
         // Volver a dar acceso reemplaza el anterior y reinicia la cuenta de consultas.
-        let grant = Grant { level, alias, engine, production, reveal: false, expires: now + Duration::from_secs(minutes * 60), hits: VecDeque::new() };
+        let database = database.map(|d| d.trim().to_string()).filter(|d| !d.is_empty());
+        let grant = Grant { level, alias, engine, production, database, reveal: false, expires: now + Duration::from_secs(minutes * 60), hits: VecDeque::new() };
         let info = Self::info(id, &grant, now);
         map.insert(id.to_string(), grant);
         Ok(info)
@@ -138,6 +164,22 @@ impl Grants {
         expected: &str,
     ) -> Result<GrantInfo, String> {
         self.grant_at(Instant::now(), id, alias, engine, production, level, minutes, confirm, expected)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn grant_database(
+        &self,
+        id: &str,
+        alias: &str,
+        engine: Engine,
+        production: bool,
+        level: Level,
+        minutes: u64,
+        confirm: Option<&str>,
+        expected: &str,
+        database: Option<String>,
+    ) -> Result<GrantInfo, String> {
+        self.grant_database_at(Instant::now(), id, alias, engine, production, level, minutes, confirm, expected, database)
     }
 
     /// Deja ver los datos sensibles en un acceso ya dado. Solo con acceso a los datos y fuera de producción.
@@ -169,6 +211,7 @@ impl Grants {
             level: g.level,
             sensitive: g.reveal,
             seconds_left: g.expires.saturating_duration_since(now).as_secs(),
+            database: g.database.clone(),
         }
     }
 
@@ -188,7 +231,7 @@ impl Grants {
     pub fn visible_at(&self, now: Instant) -> Vec<VisibleConnection> {
         self.list_at(now)
             .into_iter()
-            .map(|g| VisibleConnection { alias: g.alias, engine: g.engine, production: g.production, level: g.level, seconds_left: g.seconds_left })
+            .map(|g| VisibleConnection { alias: g.alias, engine: g.engine, production: g.production, level: g.level, seconds_left: g.seconds_left, database: g.database })
             .collect()
     }
 
@@ -319,6 +362,25 @@ mod tests {
         let json = serde_json::to_string(&g.visible_at(now)).unwrap();
         assert!(!json.contains("secret-profile-id"), "{json}");
         assert!(json.contains("\"alias\":\"erp\"") && json.contains("\"production\":true"));
+    }
+
+    #[test]
+    fn a_grant_carries_the_database_the_user_shared() {
+        let g = Grants::default();
+        let now = Instant::now();
+        let share = |database: Option<&str>| {
+            g.grant_database_at(now, "p1", "erp", Engine::Postgres, false, Level::Data, 30, None, "erp", database.map(str::to_string)).unwrap()
+        };
+        assert_eq!(share(Some(" shop_db ")).database.as_deref(), Some("shop_db"));
+        assert_eq!(g.admit_at(now, "erp", Level::Data).unwrap().1.database.as_deref(), Some("shop_db"));
+        let seen = serde_json::to_string(&g.visible_at(now)).unwrap();
+        assert!(seen.contains("\"database\":\"shop_db\""), "{seen}");
+        // Sin base (o vacía) se usa la del perfil y la IA no ve ningún campo.
+        assert_eq!(share(Some("  ")).database, None);
+        assert!(!serde_json::to_string(&g.visible_at(now)).unwrap().contains("database"));
+        // Volver a dar acceso con otra base reemplaza la anterior.
+        share(Some("postgres"));
+        assert_eq!(g.admit_at(now, "erp", Level::Data).unwrap().1.database.as_deref(), Some("postgres"));
     }
 
     #[test]

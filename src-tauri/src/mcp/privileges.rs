@@ -138,10 +138,10 @@ pub async fn redis_can_write(session: &KvSession) -> bool {
 }
 
 /// ¿Podría escribir la cuenta tal como la usaría la IA?
-pub async fn can_write(backends: &Backends, id: &str, engine: Engine) -> Result<bool, String> {
+pub async fn can_write(backends: &Backends, id: &str, engine: Engine, database: Option<&str>) -> Result<bool, String> {
     match engine {
         Engine::Postgres => {
-            let session = backends.pg(id).await?;
+            let session = backends.pg_in(id, database).await?;
             Ok(write_access(&session).await?.can_write())
         }
         Engine::Mongodb => mongo_write_access(&backends.mongo(id).await?.client).await,

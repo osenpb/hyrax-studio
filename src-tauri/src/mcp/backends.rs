@@ -20,7 +20,8 @@ pub struct MongoHandle {
 
 pub struct Backends {
     dir: PathBuf,
-    pg: Mutex<HashMap<String, Arc<Session>>>,
+    /// Por conexión: la base con la que se abrió (`None` = la del perfil) y la sesión.
+    pg: Mutex<HashMap<String, (Option<String>, Arc<Session>)>>,
     mongo: Mutex<HashMap<String, Arc<MongoHandle>>>,
     redis: Mutex<HashMap<String, Arc<KvSession>>>,
 }
@@ -47,19 +48,34 @@ impl Backends {
         Ok(profile)
     }
 
-    /// La sesión de PostgreSQL de la IA para `id`, siempre abierta en solo lectura.
+    /// La sesión de PostgreSQL de la IA para `id` con la base del perfil, siempre abierta en solo lectura.
     pub async fn pg(&self, id: &str) -> Result<Arc<Session>, String> {
-        if let Some(open) = self.pg.lock().unwrap().get(id).cloned() {
-            return Ok(open);
+        self.pg_in(id, None).await
+    }
+
+    /// Igual, pero en la base `database` (la que el usuario compartió). Si la sesión abierta es de otra base, se cierra y
+    /// se abre la pedida: la IA nunca llega a una base que el usuario no eligió.
+    pub async fn pg_in(&self, id: &str, database: Option<&str>) -> Result<Arc<Session>, String> {
+        if let Some((open_db, open)) = self.pg.lock().unwrap().get(id) {
+            if open_db.as_deref() == database {
+                return Ok(open.clone());
+            }
         }
         let mut profile = self.profile(id, Engine::Postgres)?;
         profile.read_only = true;
+        if let Some(database) = database {
+            profile.database = database.to_string();
+        }
         let session = crate::db::connect(&profile).await.map_err(|_| OPEN_FAILED.to_string())?;
         // Un superusuario lee con un rol que no escribe. Si no se puede bajar, la conexión no se usa.
         super::privileges::drop_superuser(&session).await.map_err(|_| OPEN_FAILED.to_string())?;
         let session = Arc::new(session);
         let mut map = self.pg.lock().unwrap();
-        Ok(map.entry(id.to_string()).or_insert(session).clone())
+        let entry = map.entry(id.to_string()).or_insert_with(|| (database.map(str::to_string), session.clone()));
+        if entry.0.as_deref() != database {
+            *entry = (database.map(str::to_string), session.clone());
+        }
+        Ok(entry.1.clone())
     }
 
     pub async fn mongo(&self, id: &str) -> Result<Arc<MongoHandle>, String> {

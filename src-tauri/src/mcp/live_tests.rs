@@ -192,7 +192,7 @@ async fn postgres_tools_read_but_can_never_change_anything() {
     let denied = ai.client.batch_execute("BEGIN READ WRITE; DELETE FROM hyrax_mcp.users").await.unwrap_err();
     assert!(crate::db::err(denied).contains("permission denied"));
     ai.client.batch_execute("ROLLBACK").await.unwrap();
-    assert!(!super::privileges::can_write(&ctx.backends, "p1", Engine::Postgres).await.unwrap());
+    assert!(!super::privileges::can_write(&ctx.backends, "p1", Engine::Postgres, None).await.unwrap());
     assert_eq!(value(&admin, "SELECT count(*) FROM hyrax_mcp.users").await, users_before);
 
     // Límites: 200 filas, y el tiempo.
@@ -652,7 +652,7 @@ async fn mongo_tells_a_reader_from_an_account_that_can_write() {
     // Los perfiles de la prueba llevan la contraseña en el archivo temporal: no pasan por el almacén del sistema.
     let ctx = Context::new(&dir);
     for (id, expected) in [("root", true), ("reader", false)] {
-        let found = super::privileges::can_write(&ctx.backends, id, Engine::Mongodb).await.unwrap();
+        let found = super::privileges::can_write(&ctx.backends, id, Engine::Mongodb, None).await.unwrap();
         assert_eq!(found, expected, "{id}");
     }
     db.run_command(doc! { "dropUser": "reader" }).await.unwrap();

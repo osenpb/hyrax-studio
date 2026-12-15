@@ -62,14 +62,14 @@ Hyrax:").next().unwrap_or(&message).trim();
 
 /// Acepta la petición si hay acceso activo con el nivel pedido y el motor correcto. Devuelve el id, el alias y si los
 /// datos sensibles salen sin ocultar: la marca de producción se vuelve a mirar en cada petición.
-fn admit(ctx: &Context, args: &Value, needs: Level, engine: Engine) -> Result<(String, String, bool), Done> {
+fn admit(ctx: &Context, args: &Value, needs: Level, engine: Engine) -> Result<(String, String, bool, Option<String>), Done> {
     let alias = text_arg(args, "connection").map_err(|e| Done::fail("-", None, e))?.to_string();
     let (id, grant) = ctx.grants.admit(&alias, needs).map_err(|e| Done::fail(&alias, None, e))?;
     if grant.engine != engine {
         return Err(Done::fail(&alias, None, "Esa herramienta no es para el motor de esa conexión."));
     }
     let reveal = grant.reveal && !grant.production && !ctx.backends.is_production(&id);
-    Ok((id, alias, reveal))
+    Ok((id, alias, reveal, grant.database))
 }
 
 pub fn is_tool(tool: &str) -> bool {
@@ -93,7 +93,7 @@ pub async fn run(ctx: &Context, tool: &str, args: &Value) -> Done {
 
 async fn postgres(ctx: &Context, tool: &str, args: &Value) -> Done {
     let needs = if matches!(tool, "run_query" | "explain") { Level::Data } else { Level::Structure };
-    let (id, alias, reveal) = match admit(ctx, args, needs, Engine::Postgres) {
+    let (id, alias, reveal, database) = match admit(ctx, args, needs, Engine::Postgres) {
         Ok(ok) => ok,
         Err(done) => return done,
     };
@@ -104,12 +104,13 @@ async fn postgres(ctx: &Context, tool: &str, args: &Value) -> Done {
         None => None,
     };
     let audit_query = sql.clone();
-    let outcome = postgres_call(ctx, &id, tool, args, sql, reveal).await;
+    let outcome = postgres_call(ctx, &id, database.as_deref(), tool, args, sql, reveal).await;
     Done { connection: alias, query: audit_query, result: outcome.map_err(clip) }
 }
 
-async fn postgres_call(ctx: &Context, id: &str, tool: &str, args: &Value, sql: Option<String>, reveal: bool) -> Result<(Value, Option<u64>), String> {
-    let session = ctx.backends.pg(id).await?;
+async fn postgres_call(ctx: &Context, id: &str, database: Option<&str>, tool: &str, args: &Value, sql: Option<String>, reveal: bool) -> Result<(Value, Option<u64>), String> {
+    // La base es la que el usuario compartió al dar el acceso: ninguna herramienta recibe un nombre de base.
+    let session = ctx.backends.pg_in(id, database).await?;
     let engine: &dyn RelationalEngine = session.as_ref();
     match tool {
         "list_schemas" => {
@@ -174,7 +175,7 @@ async fn postgres_call(ctx: &Context, id: &str, tool: &str, args: &Value, sql: O
 
 async fn redis(ctx: &Context, tool: &str, args: &Value) -> Done {
     let needs = if tool == "get_key" { Level::Data } else { Level::Structure };
-    let (id, alias, reveal) = match admit(ctx, args, needs, Engine::Redis) {
+    let (id, alias, reveal, _) = match admit(ctx, args, needs, Engine::Redis) {
         Ok(ok) => ok,
         Err(done) => return done,
     };
@@ -215,7 +216,7 @@ fn page_value(page: browse::FindPage, reveal: bool) -> (Value, Option<u64>) {
 
 async fn mongo(ctx: &Context, tool: &str, args: &Value) -> Done {
     let needs = if matches!(tool, "find" | "count" | "aggregate") { Level::Data } else { Level::Structure };
-    let (id, alias, reveal) = match admit(ctx, args, needs, Engine::Mongodb) {
+    let (id, alias, reveal, _) = match admit(ctx, args, needs, Engine::Mongodb) {
         Ok(ok) => ok,
         Err(done) => return done,
     };
